@@ -60,11 +60,19 @@ function idbGetMeta(){
       var out=[];
       rq.onsuccess=function(ev){
         var cur=ev.target.result;
-        if(cur){ var v=cur.value; out.push({id:v.id,name:v.name,type:v.type,order:v.order||0}); cur.continue(); }
+        if(cur){ var v=cur.value; out.push({id:v.id,name:v.name,type:v.type,order:v.order||0,analysis:v.analysis||null}); cur.continue(); }
         else res(out);
       };
       rq.onerror=function(){rej(rq.error);};
     });
+  });
+}
+/* 박자 분석 결과만 갱신 (buffer는 그대로 유지) */
+function idbSetAnalysis(id, analysis){
+  return idbGet(id).then(function(rec){
+    if(!rec) return;
+    rec.analysis = analysis;
+    return idbPut(rec);
   });
 }
 function idbDelete(id){
@@ -92,4 +100,11 @@ function saveYtVideos(arr){ try{localStorage.setItem("gtr_yt_videos", JSON.strin
 function loadYtLoops(){ try{var r=localStorage.getItem("gtr_yt_loops"); return r?JSON.parse(r):[];}catch(e){return [];} }
 function saveYtLoops(arr){ try{localStorage.setItem("gtr_yt_loops", JSON.stringify(arr.slice(0,100)));}catch(e){} }
 
+/* 박자 연습 설정(지연 보정·클릭 음량 등) + 타이밍 기록 */
+function loadBeatSettings(){ try{var r=localStorage.getItem("gtr_beat_settings"); return r?JSON.parse(r):{};}catch(e){return {};} }
+function saveBeatSettings(o){ try{localStorage.setItem("gtr_beat_settings", JSON.stringify(o));}catch(e){} }
+function loadTimingHist(){ try{var r=localStorage.getItem("gtr_timing_hist"); return r?JSON.parse(r):[];}catch(e){return [];} }
+function saveTimingHist(arr){ try{localStorage.setItem("gtr_timing_hist", JSON.stringify(arr.slice(-200)));}catch(e){} }
+
+export { loadBeatSettings, saveBeatSettings, loadTimingHist, saveTimingHist, idbSetAnalysis };
 export { loadJamFavs, saveJamFavs, loadSessions, saveSessions, loadCustomPatterns, saveCustomPatterns, GDB, idbOpen, idbPut, idbGetAll, idbGet, idbGetMeta, idbDelete, loadTrackMeta, saveTrackMeta, loadLoops, saveLoops, loadBkCustom, saveBkCustom, loadYtVideos, saveYtVideos, loadYtLoops, saveYtLoops };
