@@ -1,3 +1,4 @@
+import { noiseBuffer } from './audioEngine.js';
 function synthTone(ctx, t, freq, dur, type, peak, dest){
   var o=ctx.createOscillator(), g=ctx.createGain();
   o.type=type||"triangle"; o.frequency.value=freq;
@@ -13,18 +14,14 @@ function synthKick(ctx,t,dest){
   o.connect(g); g.connect(dest||ctx.destination); o.start(t); o.stop(t+0.2);
 }
 function synthSnare(ctx,t,dest){
-  var bs=ctx.sampleRate*0.12, buf=ctx.createBuffer(1,bs,ctx.sampleRate), d=buf.getChannelData(0);
-  for(var i=0;i<bs;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/bs,1.5);
-  var src=ctx.createBufferSource(); src.buffer=buf;
+  var src=ctx.createBufferSource(); src.buffer=noiseBuffer(ctx,0.12,1.5); /* 캐시: 타격마다 버퍼 새로 안 만듦 */
   var bp=ctx.createBiquadFilter(); bp.type="highpass"; bp.frequency.value=1200;
   var g=ctx.createGain(); g.gain.setValueAtTime(0.5,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.12);
   src.connect(bp); bp.connect(g); g.connect(dest||ctx.destination); src.start(t); src.stop(t+0.13);
 }
 function synthHat(ctx,t,open,dest){
   var dur=open?0.12:0.04;
-  var bs=ctx.sampleRate*dur, buf=ctx.createBuffer(1,bs,ctx.sampleRate), d=buf.getChannelData(0);
-  for(var i=0;i<bs;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/bs,2);
-  var src=ctx.createBufferSource(); src.buffer=buf;
+  var src=ctx.createBufferSource(); src.buffer=noiseBuffer(ctx,dur,2);
   var hp=ctx.createBiquadFilter(); hp.type="highpass"; hp.frequency.value=7000;
   var g=ctx.createGain(); g.gain.setValueAtTime(open?0.22:0.18,t); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
   src.connect(hp); hp.connect(g); g.connect(dest||ctx.destination); src.start(t); src.stop(t+dur+0.02);

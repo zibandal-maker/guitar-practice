@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { synthKick, synthSnare, synthHat, synthTone, bassFreq, chordFreqsType } from '../lib/synth.js';
 import { BK_CHORD_IVS, BK_PROGRESSIONS } from '../data/progressions.js';
+import { getCtx, getMaster, resumeAudio } from '../lib/audioEngine.js';
+import { createTicker } from '../lib/ticker.js';
 
 function useBackingTrack(){
   var pl=useState(false); var playing=pl[0]; var setPlaying=pl[1];
@@ -12,14 +14,9 @@ function useBackingTrack(){
   var cfg=useRef({bpm:80, keySemi:0, bars:BK_PROGRESSIONS[0].bars, groove:"shuffle",
     drums:true, bass:true, chords:true, voicing:"auto"});
 
-  function ensureCtx(){
-    if(!ctxRef.current){
-      /* smplr과 동일한 AudioContext 공유 */
-      if(window.__bkCtx){ ctxRef.current=window.__bkCtx; }
-      else{ try{ ctxRef.current=new(window.AudioContext||window.webkitAudioContext)(); window.__bkCtx=ctxRef.current; }catch(e){ ctxRef.current=null; } }
-    }
-    return ctxRef.current;
-  }
+  var tickerRef=useRef(null), uiTimers=useRef([]), playingRef=useRef(false);
+  /* 공용 AudioContext(audioEngine) — smplr·솔로·메트로놈과 같은 시계 */
+  function ensureCtx(){ if(!ctxRef.current) ctxRef.current=getCtx(); return ctxRef.current; }
 
   /* 한 16분 스텝 스케줄 */
   function scheduleStep(ctx, step16, t){
@@ -31,7 +28,8 @@ function useBackingTrack(){
     var bar = bars[barIdx];
     var rootSemi = ((c.keySemi + bar.d) % 12 + 12) % 12;
     var beatDur=(60/c.bpm);
-    var S = (window.__smplrStatus==="ready") ? window.__smplr : null;
+    var S = (c.useSamples!==false && window.__smplrStatus==="ready") ? window.__smplr : null; /* 샘플 끄면 합성음 */
+    var M = getMaster();
     var groove=c.groove;
     var isSwing = (groove==="shuffle"||groove==="swing"||groove==="slowblues");
 
@@ -62,11 +60,11 @@ function useBackingTrack(){
           if(sub===0||sub===2) S.drums.start({note:DM.hat, time:t, velocity:62});
         }
       } else {
-        if(kickHit) synthKick(ctx,t);
-        if(snareHit) synthSnare(ctx,t);
-        if(isSwing||groove==="swing"){ if(sub===0){ synthHat(ctx,t,false); synthHat(ctx,t+beatDur*(2/3),false); } }
-        else if(groove==="funk"){ synthHat(ctx,t,false); }
-        else { if(sub===0||sub===2) synthHat(ctx,t,false); }
+        if(kickHit) synthKick(ctx,t,M);
+        if(snareHit) synthSnare(ctx,t,M);
+        if(isSwing||groove==="swing"){ if(sub===0){ synthHat(ctx,t,false,M); synthHat(ctx,t+beatDur*(2/3),false,M); } }
+        else if(groove==="funk"){ synthHat(ctx,t,false,M); }
+        else { if(sub===0||sub===2) synthHat(ctx,t,false,M); }
       }
     }
     /* --- 베이스 (그루브별) --- */
@@ -83,7 +81,7 @@ function useBackingTrack(){
       if(S){
         S.bass.start({note:36+bassSemi, time:t, duration:beatDur*0.9, velocity:95});
       } else {
-        synthTone(ctx,t, bassFreq(rootSemi, walk[beatInBar%4]), 0.42, "triangle", 0.5);
+        synthTone(ctx,t, bassFreq(bassRoot, walk[beatInBar%4]), 0.42, "triangle", 0.5, M);
       }
     }
     /* --- 코드 컴핑 (그루브별 타이밍 + 코드타입 보이싱) --- */
@@ -100,7 +98,7 @@ function useBackingTrack(){
         });
       } else {
         var freqs=chordFreqsType(rootSemi, ivs);
-        freqs.forEach(function(fr,i){ synthTone(ctx,t+i*0.004, fr, 0.22, "sawtooth", 0.10); });
+        freqs.forEach(function(fr,i){ synthTone(ctx,t+i*0.004, fr, 0.22, "sawtooth", 0.10, M); });
       }
     }
     /* 현재 마디 UI 갱신: 소리 시각에 맞춰 지연 */
@@ -108,39 +106,46 @@ function useBackingTrack(){
       var b=barIdx;
       var delayMs=(t - ctx.currentTime)*1000;
       if(delayMs<0) delayMs=0;
-      setTimeout(function(){ setCurBar(b); }, delayMs);
+      uiTimers.current.push(setTimeout(function(){ if(playingRef.current) setCurBar(b); }, delayMs));
+      if(uiTimers.current.length>32) uiTimers.current.splice(0,16);
     }
   }
 
   function scheduler(){
     var ctx=ensureCtx(); if(!ctx) return;
     var c=cfg.current;
-    var secPer16 = (60/c.bpm)/4;
-    while(nextNoteTime.current < ctx.currentTime + 0.1){ /* 100ms look-ahead */
-      scheduleStep(ctx, beat16.current, nextNoteTime.current);
-      nextNoteTime.current += secPer16;
+    var guard=0;
+    while(nextNoteTime.current < ctx.currentTime + 0.1 && guard++<64){ /* 100ms look-ahead */
+      if(nextNoteTime.current > ctx.currentTime - 0.05) scheduleStep(ctx, beat16.current, nextNoteTime.current);
+      nextNoteTime.current += (60/c.bpm)/4;
       beat16.current++;
     }
-    schedRef.current=setTimeout(scheduler, 25);
   }
 
-  function start(config){
+  /* startAt(오디오 시각)을 주면 솔로와 같은 순간에 1박이 시작된다 */
+  function start(config, startAt){
     var ctx=ensureCtx(); if(!ctx) return;
-    if(ctx.state==="suspended"){ try{ctx.resume();}catch(e){} }
-    cfg.current=Object.assign({}, cfg.current, config, {bpm:bpm});
-    beat16.current=0; nextNoteTime.current=ctx.currentTime+0.05;
-    setPlaying(true); setCurBar(0);
-    scheduler();
+    resumeAudio();
+    cfg.current=Object.assign({}, cfg.current, {bpm:bpm}, config);
+    beat16.current=0; nextNoteTime.current=(startAt!=null? startAt : ctx.currentTime+0.06);
+    playingRef.current=true; setPlaying(true); setCurBar(0);
+    if(!tickerRef.current) tickerRef.current=createTicker(25, scheduler);
+    tickerRef.current.start();
   }
-  function stop(){ setPlaying(false); if(schedRef.current){clearTimeout(schedRef.current); schedRef.current=null;} setCurBar(0); }
+  function stop(){
+    playingRef.current=false; setPlaying(false);
+    if(tickerRef.current) tickerRef.current.stop();
+    uiTimers.current.forEach(clearTimeout); uiTimers.current=[];
+    setCurBar(0);
+  }
   function updateConfig(patch){ cfg.current=Object.assign({}, cfg.current, patch); }
-  useEffect(function(){ return function(){ if(schedRef.current) clearTimeout(schedRef.current); }; },[]);
+  useEffect(function(){ return function(){ playingRef.current=false; if(tickerRef.current) tickerRef.current.stop(); uiTimers.current.forEach(clearTimeout); }; },[]);
   /* bpm 실시간 반영 */
   useEffect(function(){ cfg.current.bpm=bpm; },[bpm]);
 
   return {playing:playing, bpm:bpm, setBpm:setBpm, curBar:curBar,
     start:start, stop:stop, updateConfig:updateConfig,
-    toggle:function(config){ if(playing) stop(); else start(config); }};
+    toggle:function(config){ if(playingRef.current) stop(); else start(config); }};
 }
 
 /* ========================================================================

@@ -53,7 +53,7 @@ function BackingTrack(props){
   }
   function config(){
     return {keySemi:keySemi, bars:prog.bars, groove:prog.groove,
-      drums:mix.drums, bass:mix.bass, chords:mix.chords};
+      drums:mix.drums, bass:mix.bass, chords:mix.chords, useSamples:useSamples};
   }
   function handlePlay(){
     if(!bk.playing){
@@ -65,7 +65,7 @@ function BackingTrack(props){
   }
   /* 진행 바꾸면 그 진행의 기본 BPM으로, 재생 중이면 즉시 반영 */
   useEffect(function(){ bk.setBpm(prog.bpm); },[progId]);
-  useEffect(function(){ if(bk.playing) bk.updateConfig(config()); },[mix,progId,keySemi]);
+  useEffect(function(){ if(bk.playing) bk.updateConfig(config()); },[mix,progId,keySemi,useSamples]);
   /* 현재 재생 중인 코드의 구성음을 상위(지판)로 전달 — 코드별 지판 하이라이트용 */
   useEffect(function(){
     if(!props.onChord) return;
