@@ -117,7 +117,7 @@ function renderScore(el, score, tab, opts){
       measureTargets.forEach(function(mt){
         var rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
         rect.setAttribute('x', mt.x + 2); rect.setAttribute('y', mt.y + 8); rect.setAttribute('width', 34); rect.setAttribute('height', 16);
-        rect.setAttribute('fill', 'transparent'); rect.style.cursor = 'pointer';
+        rect.setAttribute('fill', 'transparent'); rect.setAttribute('stroke', 'none'); rect.style.cursor = 'pointer';
         var title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
         title.textContent = mt.m.number + '마디부터 재생';
         rect.appendChild(title);
