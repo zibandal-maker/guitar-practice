@@ -1,7 +1,9 @@
 import React from 'react';
 import { useState, useRef, useEffect } from 'react';
-import { idbPut, idbGet, idbGetMeta, idbDelete, loadTrackMeta, saveTrackMeta, loadLoops, saveLoops } from '../../lib/storage.js';
+import { idbPut, idbGet, idbGetMeta, idbDelete, idbSetAnalysis, loadTrackMeta, saveTrackMeta, loadLoops, saveLoops } from '../../lib/storage.js';
 import { fmtTime } from '../../lib/timer.js';
+import { analyzeTrackBuffer } from '../../lib/trackAnalysis.js';
+import { BeatPractice, BarTicks } from './BeatPractice.jsx';
 const e = React.createElement;
 
 function PlayerTab(){
@@ -27,6 +29,33 @@ function PlayerTab(){
   var urlRef=useRef(null);
   var bufCache=useRef({}); /* id → ArrayBuffer 캐시 (lazy) */
   var ld=useState(false); var loadingBuf=ld[0]; var setLoadingBuf=ld[1];
+  var as=useState({}); var anStatus=as[0]; var setAnStatus=as[1]; /* id → 'run' | 'err' */
+  var loopWrapRef=useRef(null); /* 구간반복이 처음으로 돌아갈 때 호출 (속도 트레이너) */
+  var anQueue=useRef(Promise.resolve()); /* 분석은 한 곡씩 차례로 */
+
+  /* 박자 분석: 버퍼 확보 → 디코딩·분석 → IndexedDB + 목록 갱신 */
+  function setTrackAnalysis(id, an){
+    setTracks(function(prev){ return prev.map(function(t){ return t.id===id ? Object.assign({},t,{analysis:an}) : t; }); });
+    idbSetAnalysis(id, an).catch(function(){});
+  }
+  function runAnalysis(id, opts){
+    setAnStatus(function(p){ var n=Object.assign({},p); n[id]="run"; return n; });
+    anQueue.current = anQueue.current.then(function(){
+      var getBuf = bufCache.current[id] ? Promise.resolve(bufCache.current[id])
+        : idbGet(id).then(function(rec){ if(rec&&rec.buffer){ bufCache.current[id]=rec.buffer; return rec.buffer; } throw new Error("no buffer"); });
+      return getBuf.then(function(buf){ return analyzeTrackBuffer(buf, opts||{}); })
+        .then(function(an){
+          setTrackAnalysis(id, an);
+          setAnStatus(function(p){ var n=Object.assign({},p); delete n[id]; return n; });
+        })
+        .catch(function(){ setAnStatus(function(p){ var n=Object.assign({},p); n[id]="err"; return n; }); });
+    });
+  }
+  function patchAnalysis(id, patch){
+    var t=tracks.filter(function(x){return x.id===id;})[0];
+    if(!t||!t.analysis) return;
+    setTrackAnalysis(id, Object.assign({}, t.analysis, patch));
+  }
 
   /* 초기 로드: 메타만 빠르게 복원 (buffer는 재생 시 lazy 로드) */
   useEffect(function(){
@@ -39,6 +68,11 @@ function PlayerTab(){
   },[]);
 
   var curTrack=tracks[curIdx]||null;
+
+  /* 예전에 추가해 분석 기록이 없는 곡은 처음 선택할 때 한 번 분석 */
+  useEffect(function(){
+    if(curTrack && !curTrack.analysis && !anStatus[curTrack.id]) runAnalysis(curTrack.id);
+  },[curTrack && curTrack.id]);
 
   /* 현재 트랙 → audio src (buffer를 lazy 로드 + 캐시) */
   useEffect(function(){
@@ -69,6 +103,7 @@ function PlayerTab(){
       var lr=loopRef.current;
       if(loopStage===2 && lr.inT!==null && lr.outT!==null && a.currentTime>=lr.outT){
         a.currentTime=lr.inT;
+        if(loopWrapRef.current){ try{ loopWrapRef.current(); }catch(e){} }
       }
     }
     function onMeta(){
@@ -127,8 +162,12 @@ function PlayerTab(){
           buffer:ev.target.result, type:file.type||"audio/mpeg", order:startOrder+i};
         idbPut(rec).then(function(){
           bufCache.current[id]=rec.buffer; /* 방금 추가분 캐시 → 재생 빠름 */
-          newMetas.push({id:id,name:rec.name,type:rec.type,order:rec.order}); done++;
-          if(done===arr.length){ setTracks(function(prev){ return prev.concat(newMetas); }); }
+          newMetas.push({id:id,name:rec.name,type:rec.type,order:rec.order,analysis:null}); done++;
+          if(done===arr.length){
+            setTracks(function(prev){ return prev.concat(newMetas); });
+            /* 새 곡은 추가되자마자 박자 분석 */
+            newMetas.forEach(function(m){ runAnalysis(m.id); });
+          }
         }).catch(function(){ done++; });
       };
       reader.readAsArrayBuffer(file);
@@ -265,6 +304,7 @@ function PlayerTab(){
           var ratio=(ev.clientX-rect.left)/rect.width; seekTo(ratio*dur);
         }},
           e("div",{className:"seek-fill",style:{width:pct+"%"}}),
+          e(BarTicks,{analysis:curTrack.analysis, dur:dur}),
           (lr.inT!==null&&lr.outT!==null)?e("div",{className:"loop-region",
             style:{left:(lr.inT/dur*100)+"%",width:((lr.outT-lr.inT)/dur*100)+"%"}}):null,
           (lr.inT!==null)?e("div",{className:"loop-marker",style:{left:(lr.inT/dur*100)+"%"}}):null,
@@ -301,6 +341,13 @@ function PlayerTab(){
         )
       )
     ) : e("div",{className:"card"}, e("div",{className:"placeholder"},"음악 파일을 추가하면 여기에 플레이어가 표시됩니다")),
+    /* 박자 분석 · 박자 클릭 · 속도 트레이너 · 타이밍 채점 */
+    curTrack ? e(BeatPractice,{
+      audioRef:audioRef, track:curTrack, analysis:curTrack.analysis||null, status:anStatus[curTrack.id]||null,
+      onReanalyze:function(opts){ runAnalysis(curTrack.id, opts); },
+      onUpdateAnalysis:function(patch){ patchAnalysis(curTrack.id, patch); },
+      speed:speed, setSpeed:setSpeed, playing:playing, loopActive:loopStage===2, loopWrapRef:loopWrapRef
+    }) : null,
     /* 저장된 구간 */
     curTrack ? e("div",{className:"card"},
       e("div",{style:{display:"flex",justifyContent:"space-between"}},
@@ -347,7 +394,9 @@ function PlayerTab(){
           return e("div",{key:o.t.id,className:"playlist-item"+(curIdx===o.i?" cur":"")},
             e("div",{className:"pl-num",onClick:function(){ setCurIdx(o.i); }},o.i+1),
             e("div",{style:{flex:1,cursor:"pointer"},onClick:function(){ setCurIdx(o.i); }},
-              e("div",{className:"pl-name"},o.t.name),
+              e("div",{className:"pl-name"},o.t.name,
+                o.t.analysis ? e("span",{className:"pl-bpm"}, Math.round(o.t.analysis.bpm)+" BPM") :
+                (anStatus[o.t.id]==="run" ? e("span",{className:"pl-bpm"},"분석 중…") : null)),
               e("div",{style:{marginTop:"2px"}},
                 m.tags.map(function(tg){
                   return e("span",{key:tg,className:"tag-chip",onClick:function(){ removeTag(o.t.id,tg); }},"\uD83C\uDFF7 "+tg+" \u00D7");
