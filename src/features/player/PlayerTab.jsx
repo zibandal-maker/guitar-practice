@@ -6,6 +6,7 @@ import { analyzeTrackBuffer } from '../../lib/trackAnalysis.js';
 import { BeatPractice, BarTicks } from './BeatPractice.jsx';
 import { StemPanel } from './StemPanel.jsx';
 import { TranscriptionPanel } from './TranscriptionPanel.jsx';
+import { PianoPanel } from './PianoPanel.jsx';
 import { idbGetStems, idbStemIds } from '../../lib/storage.js';
 import { mixToWavBlob } from '../../lib/stems/mixer.js';
 const e = React.createElement;
@@ -131,6 +132,9 @@ function PlayerTab(){
   function onStems(rec, id){
     setStemIds(function(p){ var n=Object.assign({},p); if(rec) n[id]=true; else delete n[id]; return n; });
     if(curTrack && curTrack.id===id) setStemRec(rec);
+  }
+  function onPianoSaved(id, tr){
+    setTracks(function(prev){ return prev.map(function(t){ return t.id===id ? Object.assign({},t,{pianoTranscription:tr}) : t; }); });
   }
   function onTranscriptionSaved(id, tr){
     setTracks(function(prev){ return prev.map(function(t){ return t.id===id ? Object.assign({},t,{transcription:tr}) : t; }); });
@@ -424,6 +428,11 @@ function PlayerTab(){
       loop:(loopStage===2 && lr.inT!==null && lr.outT!==null) ? {inT:lr.inT, outT:lr.outT} : null,
       getBuffer:getBuffer, seekTo:function(t){ seekTo(t); },
       onSaved:function(tr){ onTranscriptionSaved(curTrack.id, tr); } }) : null,
+    /* 피아노 채보 (초안) */
+    curTrack ? e(PianoPanel,{ track:curTrack, analysis:curTrack.analysis||null, stemRec:stemRec,
+      loop:(loopStage===2 && lr.inT!==null && lr.outT!==null) ? {inT:lr.inT, outT:lr.outT} : null,
+      getBuffer:getBuffer, seekTo:function(t){ seekTo(t); },
+      onSaved:function(tr){ onPianoSaved(curTrack.id, tr); } }) : null,
     /* 저장된 구간 */
     curTrack ? e("div",{className:"card"},
       e("div",{style:{display:"flex",justifyContent:"space-between"}},

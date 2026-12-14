@@ -45,6 +45,17 @@ function stemMono(rec, name, t0, t1){
   return out;
 }
 
+/* 여러 파트를 더한 모노 (재즈 트리오: 피아노 소리가 piano·other·guitar로 흩어지는 경우가 많아 합쳐서 쓴다) */
+function stemsMonoSum(rec, names, t0, t1){
+  var out = null;
+  names.forEach(function(name){
+    if(!rec.stems[name]) return;
+    var m = stemMono(rec, name, t0, t1);
+    if(!out) out = m; else for(var i=0; i<out.length; i++) out[i] += m[i];
+  });
+  return out || new Float32Array(0);
+}
+
 function stemBytes(rec){ return rec ? rec.length*2*2*rec.names.length : 0; }
 
 var STEM_LABEL = { drums:"드럼", bass:"베이스", other:"기타 악기(그 외)", vocals:"보컬", guitar:"기타", piano:"피아노" };
@@ -55,7 +66,8 @@ var PRESETS = {
   guitarOnly:{ label:"기타만",        gains:{ drums:0, bass:0, other:0, vocals:0, guitar:1, piano:0 } },
   noGuitar: { label:"기타 빼고(반주)", gains:{ drums:1, bass:1, other:1, vocals:1, guitar:0, piano:1 } },
   noVocal:  { label:"보컬 빼고",      gains:{ drums:1, bass:1, other:1, vocals:0, guitar:1, piano:1 } },
+  pianoTrio:{ label:"피아노 쪽만(재즈 트리오용)", gains:{ drums:0, bass:0, other:1, vocals:0, guitar:1, piano:1 } },
   rhythm:   { label:"드럼+베이스",    gains:{ drums:1, bass:1, other:0, vocals:0, guitar:0, piano:0 } }
 };
 
-export { mixStems, wavFromInt16, mixToWavBlob, stemMono, stemBytes, STEM_LABEL, STEM_ICON, PRESETS };
+export { mixStems, wavFromInt16, mixToWavBlob, stemMono, stemsMonoSum, stemBytes, STEM_LABEL, STEM_ICON, PRESETS };

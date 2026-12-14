@@ -41,3 +41,16 @@ GitHub 푸시 시 Vercel이 자동 빌드/배포합니다.
   타브 숫자를 누르면 다른 줄로 변경. 민감도·작은 소리 무시·단음/화음 모드, MIDI 저장, 타브 텍스트 복사. 결과는 트랙 레코드(`transcription`)에 저장.
 - 테스트: 가짜 6파트 ONNX 모델(`tests/fixtures`)로 분할·합산·다운샘플·믹스 검증, 실제 Basic Pitch 모델로 합성 기타 리프 검출·박 격자·타브 검증,
   jsdom으로 악보 그리기 연기 테스트.
+
+## 플레이어: 피아노 채보 (초안)
+- **피아노 채보** (`src/lib/piano/`): ByteDance/Kong 피아노 채보 모델(CRNN, MIT)의 ONNX 변환본(약 154MB)을 브라우저에서 실행,
+  후처리는 piano_transcription_inference(MIT)를 옮김. 박 격자에 맞춰 양손 큰보표, MusicXML·MIDI 저장.
+  소리: 원곡 그대로 / 분리한 피아노 파트 / 피아노+그 외+기타(재즈 트리오용).
+- **고음질 피아노 분리(선택 기능, 기본 꺼짐)** (`src/lib/piano/roformer/`): BS-RoFormer SW 6파트 분리 모델의 ONNX 변환본
+  `elicwhite/bs-roformer-sw-6stem-onnx` (fp16 가중치, 약 353MB, WebGPU 전용)으로 원곡에서 피아노만 떼어 낸 뒤 채보.
+  - 가중치 계보: 처음 학습한 곳·데이터·라이선스는 공개 기록이 없음 → `jarredou/BS-ROFO-SW-Fixed`가 재배포 →
+    elicwhite가 ONNX로 변환·WebGPU용 수정(MIT, 원 PyTorch와 비교 검증). 모델 구조 lucidrains/BS-RoFormer(MIT),
+    학습 코드 ZFTurbo/Music-Source-Separation-Training(MIT).
+  - STFT/iSTFT·4초 조각 25% 겹침 잇기는 github.com/elicwhite/bs-roformer-web (MIT, Copyright (c) 2026 Eli White)을 바탕으로 함.
+- 테스트: 후처리를 원 파이썬 구현 결과와 대조, STFT를 torch.stft 정의(반사 패딩·주기형 hann)와 대조, iSTFT 되돌리기,
+  조각 잇기(통과 마스크로 원 소리 복원), 가짜 ONNX 모델로 화면 흐름 확인.

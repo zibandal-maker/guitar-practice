@@ -14,7 +14,7 @@ function fallbackBeats(dur, bpm){
 /* 격자: 스윙은 관례대로 8분음표로 적는다(셔플 느낌은 악보 위 표기), 그 외는 16분 */
 function gridOf(an){ return an && an.swing ? 2 : 4; }
 
-/* opts: { t0, t1, maxPoly(기본 4), minAmp(0~1) } */
+/* opts: { t0, t1, maxPoly(기본 4), minAmp(0~1), lo, hi(음역, 기본 기타), trim(앞뒤 빈 마디 빼기, 기본 true), idPrefix } */
 function buildScore(notes, an, opts){
   opts = opts || {};
   var dur = (an && an.duration) || (notes.length ? Math.max.apply(null, notes.map(function(n){ return n.start+n.dur; })) : 0);
@@ -23,6 +23,7 @@ function buildScore(notes, an, opts){
   var g = gridOf(an), barSlots = meter*g;
   var t0 = opts.t0 || 0, t1 = opts.t1 || dur;
   var maxPoly = opts.maxPoly || 4, minAmp = opts.minAmp || 0;
+  var lo = opts.lo != null ? opts.lo : GUITAR_LO, hi = opts.hi != null ? opts.hi : GUITAR_HI, idp = opts.idPrefix || 'e';
 
   /* 범위가 걸친 마디들 */
   var p0 = beatPosAt(beats, t0), p1 = beatPosAt(beats, t1);
@@ -32,7 +33,7 @@ function buildScore(notes, an, opts){
   /* 1) 격자로 맞추기 */
   var q = [];
   notes.forEach(function(n){
-    if(n.midi < GUITAR_LO || n.midi > GUITAR_HI) return;
+    if(n.midi < lo || n.midi > hi) return;
     if(n.amp != null && n.amp < minAmp) return;
     if(n.start < t0 - 0.03 || n.start >= t1) return;
     var ps = beatPosAt(beats, n.start), pe = beatPosAt(beats, Math.min(n.start + n.dur, t1 + 2));
@@ -61,7 +62,7 @@ function buildScore(notes, an, opts){
   for(var i=0; i<events.length; i++){
     var nx = events[i+1] ? events[i+1].slot : Infinity;
     events[i].end = Math.min(events[i].end, nx);
-    events[i].id = 'e' + i;
+    events[i].id = idp + i;
   }
   var measures = [];
   for(var b=bar0; b<=bar1; b++){
@@ -78,8 +79,10 @@ function buildScore(notes, an, opts){
   }
   /* 앞뒤로 완전히 빈 마디는 뺀다 (범위가 곡 시작 전·끝 뒤를 포함할 때) */
   function empty(m){ return m.items.every(function(it){ return it.rest; }); }
-  while(measures.length > 1 && empty(measures[0])) measures.shift();
-  while(measures.length > 1 && empty(measures[measures.length-1])) measures.pop();
+  if(opts.trim !== false){
+    while(measures.length > 1 && empty(measures[0])) measures.shift();
+    while(measures.length > 1 && empty(measures[measures.length-1])) measures.pop();
+  }
   return { grid: g, meter: meter, barSlots: barSlots, measures: measures, events: events,
     swing: !!(an && an.swing), bpm: an && an.bpm, noBeatGrid: !(an && an.beats && an.beats.length > 3) };
 }

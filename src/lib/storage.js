@@ -63,7 +63,7 @@ function idbGetMeta(){
       var out=[];
       rq.onsuccess=function(ev){
         var cur=ev.target.result;
-        if(cur){ var v=cur.value; out.push({id:v.id,name:v.name,type:v.type,order:v.order||0,analysis:v.analysis||null,transcription:v.transcription||null}); cur.continue(); }
+        if(cur){ var v=cur.value; out.push({id:v.id,name:v.name,type:v.type,order:v.order||0,analysis:v.analysis||null,transcription:v.transcription||null,pianoTranscription:v.pianoTranscription||null}); cur.continue(); }
         else res(out);
       };
       rq.onerror=function(){rej(rq.error);};
@@ -83,6 +83,13 @@ function idbSetTranscription(id, tr){
   return idbGet(id).then(function(rec){
     if(!rec) return;
     rec.transcription = tr;
+    return idbPut(rec);
+  });
+}
+function idbSetPianoTranscription(id, tr){
+  return idbGet(id).then(function(rec){
+    if(!rec) return;
+    rec.pianoTranscription = tr;
     return idbPut(rec);
   });
 }
@@ -136,5 +143,5 @@ function loadTimingHist(){ try{var r=localStorage.getItem("gtr_timing_hist"); re
 function saveTimingHist(arr){ try{localStorage.setItem("gtr_timing_hist", JSON.stringify(arr.slice(-200)));}catch(e){} }
 
 export { loadBeatSettings, saveBeatSettings, loadTimingHist, saveTimingHist, idbSetAnalysis };
-export { idbPutStems, idbGetStems, idbDeleteStems, idbStemIds, idbSetTranscription };
+export { idbPutStems, idbGetStems, idbDeleteStems, idbStemIds, idbSetTranscription, idbSetPianoTranscription };
 export { loadJamFavs, saveJamFavs, loadSessions, saveSessions, loadCustomPatterns, saveCustomPatterns, GDB, idbOpen, idbPut, idbGetAll, idbGet, idbGetMeta, idbDelete, loadTrackMeta, saveTrackMeta, loadLoops, saveLoops, loadBkCustom, saveBkCustom, loadYtVideos, saveYtVideos, loadYtLoops, saveYtLoops };
