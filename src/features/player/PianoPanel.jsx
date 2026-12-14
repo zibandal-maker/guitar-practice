@@ -9,6 +9,9 @@ import { pianoScoreToMusicXml } from '../../lib/piano/musicxml.js';
 import { pianoNotesToMidiBytes } from '../../lib/piano/pianoMidi.js';
 import { idbSetPianoTranscription } from '../../lib/storage.js';
 import { fmtTime } from '../../lib/timer.js';
+import { decodeStereo44k, deviceWarning } from '../../lib/stems/separate.js';
+import { runRoformerPiano, webgpuAvailable } from '../../lib/piano/roformer/roformer.js';
+import { ROFORMER_MODEL } from '../../lib/piano/roformer/roformerModel.js';
 const e = React.createElement;
 
 /* ========================================================================
@@ -21,7 +24,11 @@ const e = React.createElement;
 var DEFAULTS = { onset: DEFAULT_TH.onset, minAmp: 0.1, split: 60 };
 var NOTE_NAMES = ['도','도#','레','레#','미','파','파#','솔','솔#','라','라#','시'];
 function noteName(m){ return NOTE_NAMES[m % 12] + (Math.floor(m/12) - 1); }
-var SRC_LABEL = { mix: "원곡 그대로", trio: "피아노 쪽 소리만 (피아노+그 외+기타 파트)", piano: "피아노 파트만" };
+var SRC_LABEL = { mix: "원곡 그대로", trio: "피아노 쪽 소리만 (피아노+그 외+기타 파트)", piano: "피아노 파트만", roformer: "고음질 피아노 분리(BS-RoFormer)" };
+var RF_KEY = 'gtr.pianoRoformerOn';
+function testRoformerUrl(){ return typeof window !== 'undefined' ? window.__ROFORMER_MODEL_URL__ : undefined; }
+function loadRfOn(){ try{ return localStorage.getItem(RF_KEY) === '1'; }catch(e){ return false; } }
+function saveRfOn(v){ try{ localStorage.setItem(RF_KEY, v ? '1' : '0'); }catch(e){} }
 
 function ScoreView(props){
   var ref = useRef(null);
@@ -60,6 +67,8 @@ function PianoPanel(props){
   var er = useState(null); var err = er[0]; var setErr = er[1];
   var info = useState(null); var runInfo = info[0]; var setRunInfo = info[1];
   var handleRef = useRef(null);
+  var rfs = useState(loadRfOn); var rfOn = rfs[0]; var setRfOn = rfs[1];
+  var gpuOk = webgpuAvailable() || !!testRoformerUrl();
 
   useEffect(function(){
     var s = track.pianoTranscription || null;
@@ -67,7 +76,8 @@ function PianoPanel(props){
     setParams(s ? Object.assign({}, DEFAULTS, s.params) : DEFAULTS); setRange(s ? s.range : null); setSource(s ? s.source : null);
     setErr(null); setRunInfo(null); if(handleRef.current){ handleRef.current.cancel(); handleRef.current = null; } setBusy(null);
   }, [track.id]);
-  useEffect(function(){ if(hasStems && srcChoice === 'mix' && !notes) setSrcChoice('trio'); if(!hasStems && srcChoice !== 'mix') setSrcChoice('mix'); }, [hasStems]);
+  useEffect(function(){ if(hasStems && srcChoice === 'mix' && !notes) setSrcChoice('trio'); if(!hasStems && (srcChoice === 'trio' || srcChoice === 'piano')) setSrcChoice('mix'); }, [hasStems]);
+  function toggleRf(v){ setRfOn(v); saveRfOn(v); if(v) setSrcChoice('roformer'); else if(srcChoice === 'roformer') setSrcChoice(hasStems ? 'trio' : 'mix'); }
   useEffect(function(){ if(loop && !notes) setRangeChoice('loop'); }, [!!loop]);
   useEffect(function(){ return function(){ if(handleRef.current) handleRef.current.cancel(); }; }, []);
 
@@ -95,10 +105,26 @@ function PianoPanel(props){
   function run(){
     setErr(null); setRunInfo(null);
     var r = (rangeChoice === 'loop' && loop) ? { t0: loop.inT, t1: loop.outT } : { t0: 0, t1: null };
-    var src = hasStems ? srcChoice : 'mix';
-    setBusy({ pct: 0, text: src === 'mix' ? "곡 읽는 중…" : "파트 준비 중…" });
+    var src = (srcChoice === 'roformer' && rfOn && gpuOk) ? 'roformer' : (hasStems && srcChoice !== 'roformer') ? srcChoice : 'mix';
+    setBusy({ pct: 0, text: src === 'mix' || src === 'roformer' ? "곡 읽는 중…" : "파트 준비 중…" });
     var samplesP;
-    if(src === 'piano') samplesP = Promise.resolve({ samples: stemMono(rec, 'piano', r.t0, r.t1), sr: rec.sr });
+    if(src === 'roformer') samplesP = props.getBuffer(track.id).then(function(buf){ return decodeStereo44k(buf); }).then(function(dec){
+      var a = Math.floor(r.t0*dec.sr), b = r.t1 ? Math.ceil(r.t1*dec.sr) : dec.left.length;
+      if(b - a < dec.sr) throw new Error("범위가 너무 짧아요 (1초 이상)");
+      var tu = testRoformerUrl();
+      var h0 = runRoformerPiano(dec.left.slice(a, b), dec.right.slice(a, b), function(m){
+        if(m.phase === 'download') setBusy({ pct: m.total ? m.done/m.total : 0, text: "고음질 분리 모델 내려받는 중 (처음 한 번, 약 " + Math.round(ROFORMER_MODEL.size/1e6) + "MB) " + Math.round(m.done/1e6) + "MB" });
+        else if(m.phase === 'load') setBusy({ pct: 0, text: "고음질 분리 모델 여는 중…" });
+        else if(m.phase === 'separate') setBusy({ pct: m.done/m.total, text: "피아노 소리 분리 중 " + Math.round(m.done/m.total*100) + "% (" + (m.backend === 'webgpu' ? "GPU" : "CPU") + ")" +
+          (m.etaSec > 5 ? " · 남은 시간 약 " + Math.ceil(m.etaSec) + "초" : "") });
+      }, { modelUrl: tu, allowWasm: !!tu });
+      handleRef.current = h0;
+      return h0.promise.then(function(m){ handleRef.current = null; return { samples: m.samples, sr: m.sr }; });
+    }).catch(function(e3){
+      if(String(e3 && e3.message) === 'GPU_REQUIRED') throw new Error("고음질 분리는 GPU를 쓸 수 있는 브라우저(PC의 크롬·엣지)에서만 돼요. 다른 소리 선택으로 해 보세요.");
+      throw e3;
+    });
+    else if(src === 'piano') samplesP = Promise.resolve({ samples: stemMono(rec, 'piano', r.t0, r.t1), sr: rec.sr });
     else if(src === 'trio') samplesP = Promise.resolve({ samples: stemsMonoSum(rec, ['piano','other','guitar'], r.t0, r.t1), sr: rec.sr });
     else samplesP = props.getBuffer(track.id).then(function(buf){ return decodeMono(buf); }).then(function(dec){
       var a = Math.floor(r.t0*dec.sr), b = r.t1 ? Math.ceil(r.t1*dec.sr) : dec.samples.length;
@@ -157,9 +183,23 @@ function PianoPanel(props){
       e("span",lbl,"소리: "),
       e("button",{className:"speed-btn"+(srcChoice==='mix'?" on":""),onClick:function(){ setSrcChoice('mix'); }},"원곡 그대로 (피아노 독주)"),
       e("button",{className:"speed-btn"+(srcChoice==='trio'?" on":""),disabled:!hasStems,onClick:function(){ setSrcChoice('trio'); }},"피아노 쪽 소리만 (재즈 트리오)"),
-      e("button",{className:"speed-btn"+(srcChoice==='piano'?" on":""),disabled:!hasStems,onClick:function(){ setSrcChoice('piano'); }},"피아노 파트만")
+      e("button",{className:"speed-btn"+(srcChoice==='piano'?" on":""),disabled:!hasStems,onClick:function(){ setSrcChoice('piano'); }},"피아노 파트만"),
+      rfOn ? e("button",{className:"speed-btn"+(srcChoice==='roformer'?" on":""),disabled:!gpuOk,onClick:function(){ setSrcChoice('roformer'); }},"고음질 피아노 분리 (실험적)") : null
     ),
-    !hasStems ? e("div",{style:{fontSize:"12px",color:"var(--sub)"}},"밴드 녹음이면 위 '파트 분리'를 먼저 하면 피아노 쪽 소리만 골라 채보할 수 있어요.") :
+    e("div",{className:"rf-opt",style:{border:"1px dashed var(--line, #ccc)",borderRadius:"8px",padding:"8px 10px",margin:"6px 0",fontSize:"12px"}},
+      e("label",{style:{fontWeight:"700",fontSize:"13px",display:"flex",gap:"6px",alignItems:"center"}},
+        e("input",{type:"checkbox",className:"rf-toggle",checked:rfOn,disabled:!gpuOk && !rfOn,onChange:function(ev){ toggleRf(ev.target.checked); }}),
+        "고음질 피아노 분리 쓰기 (BS-RoFormer, 실험적 · 기본은 꺼짐)"),
+      e("div",{style:{color:"var(--sub)",marginTop:"4px",lineHeight:"1.5"}},
+        "원곡에서 피아노 소리만 더 깨끗하게 떼어 낸 뒤 채보해요. 파트 분리를 미리 안 해도 돼요. 알아 둘 점:",
+        e("br"), "· 처음 한 번 모델 파일 약 " + Math.round(ROFORMER_MODEL.size/1e6) + "MB를 내려받아요 (이후엔 저장된 걸 씀). 와이파이에서 쓰세요.",
+        e("br"), "· GPU를 쓸 수 있는 브라우저(PC의 크롬·엣지)에서만 돼요. 휴대폰이나 GPU가 없는 브라우저에서는 꺼져 있어요.",
+        e("br"), "· 이 모델 가중치는 처음 누가 어떤 데이터로 학습했는지, 어떤 라이선스인지 공개 기록이 없어요. 변환본(elicwhite, MIT)만 출처가 분명해요. 개인 연습용으로만 쓰는 걸 권해요.",
+        e("br"), "· 분리에 시간이 더 걸리고(빠른 GPU에서도 곡 길이의 절반쯤) 메모리를 많이 써요.",
+        !gpuOk ? e("div",{style:{color:"var(--warn, #b45309)",marginTop:"4px"}},"이 브라우저에서는 GPU(WebGPU)를 쓸 수 없어서 이 기능을 켤 수 없어요.") : null,
+        (rfOn && deviceWarning()) ? e("div",{style:{color:"var(--warn, #b45309)",marginTop:"4px"}}, deviceWarning()) : null)
+    ),
+    srcChoice === 'roformer' ? null : !hasStems ? e("div",{style:{fontSize:"12px",color:"var(--sub)"}},"밴드 녹음이면 위 '파트 분리'를 먼저 하면 피아노 쪽 소리만 골라 채보할 수 있어요.") :
       e("div",{style:{fontSize:"12px",color:"var(--sub)"}},"분리 모델의 '피아노' 파트는 피아노 소리를 다 담지 못해서, 재즈 트리오는 피아노·그 외·기타 파트를 합친 '피아노 쪽 소리만'이 대개 나아요. 혼·기타가 있으면 '피아노 파트만'도 비교해 보세요."),
     e("div",{className:"bp-row"},
       e("span",lbl,"범위: "),
@@ -173,7 +213,9 @@ function PianoPanel(props){
         e("button",{className:"icon-btn",onClick:cancel},"취소"))
     ) : e("div",{className:"bp-row"},
       e("button",{className:"save-btn",onClick:run}, notes ? "↻ 다시 채보" : "🎹 피아노 채보"),
-      e("span",{style:{fontSize:"12px",color:"var(--sub)"}},"처음 한 번 모델(약 154MB)을 내려받아요. 와이파이에서 쓰세요."),
+      e("span",{style:{fontSize:"12px",color:"var(--sub)"}}, srcChoice === 'roformer' && rfOn ?
+        "처음 한 번 분리 모델(약 " + Math.round(ROFORMER_MODEL.size/1e6) + "MB)과 채보 모델(약 154MB)을 내려받아요. 와이파이에서 쓰세요." :
+        "처음 한 번 모델(약 154MB)을 내려받아요. 와이파이에서 쓰세요."),
       !an ? e("span",{style:{fontSize:"12px",color:"var(--sub)"}},"박자 분석이 끝나면 마디가 곡과 맞아요") : null
     ),
     err ? e("div",{className:"stem-warn"},"채보하지 못했어요: " + err) : null,
