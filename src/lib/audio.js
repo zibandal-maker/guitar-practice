@@ -1,19 +1,14 @@
-var _fbCtx=null;
+import { getCtx, getMaster, resumeAudio } from './audioEngine.js';
+import { playPluck, stringFretFreq } from './pluck.js';
+
+/* 지판 점을 눌렀을 때 소리: 예전 삼각파 대신 줄 합성(pluck.js), 공용 컨텍스트 사용.
+   stringIdx: 0=6번줄(low E) ~ 5=1번줄 */
 function playNote(stringIdx, fret){
   try{
-    if(!_fbCtx) _fbCtx=new (window.AudioContext||window.webkitAudioContext)();
-    var ctx=_fbCtx; if(ctx.state==="suspended") ctx.resume();
-    /* 개방현 주파수(낮은E~높은e). 6번줄 low E=82.41Hz */
-    var openFreq=[82.41,110.00,146.83,196.00,246.94,329.63]; /* 6→1번줄 */
-    var f=openFreq[stringIdx]*Math.pow(2, fret/12);
-    var o=ctx.createOscillator(), g=ctx.createGain();
-    o.type="triangle"; o.frequency.value=f;
-    g.gain.setValueAtTime(0.0001,ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.3,ctx.currentTime+0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001,ctx.currentTime+0.6);
-    o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime+0.65);
+    var ctx = getCtx(); if(!ctx) return;
+    resumeAudio();
+    playPluck(ctx, { freq: stringFretFreq(stringIdx, fret), t: ctx.currentTime + 0.005, dur: 1.2, gain: 0.55, dest: getMaster() });
   }catch(e){}
 }
-
 
 export { playNote };

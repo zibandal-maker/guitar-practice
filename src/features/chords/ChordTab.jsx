@@ -181,11 +181,11 @@ function ChordTab(){
 
   /* 다이어그램 자동전환: 박 머리마다 카운트 → barCount*4 박 후 다음 코드 */
   useEffect(function(){
-    var off=metro.onTick(function(totalSub, isHead){
+    var off=metro.onTick(function(totalSub, isHead, beatIdx, bpb){
       if(autoRef.current==="off") return;
       if(!isHead) return; /* 박 머리에서만 (분할 tick 무시) */
       beatCnt.current++;
-      if(beatCnt.current >= barRef.current*4){
+      if(beatCnt.current >= barRef.current*(bpb||4)){
         beatCnt.current=0;
         var step=autoRef.current==="cw"?1:-1;
         /* 함수형 업데이트로 항상 최신 root 기준 계산 (rootRef 지연 회피) */
@@ -285,11 +285,11 @@ function ChordTab(){
 
   var subtabRef=useRef("diagram"); subtabRef.current=subtab;
   useEffect(function(){
-    var off=metro.onTick(function(totalSub, isHead){
+    var off=metro.onTick(function(totalSub, isHead, beatIdx, bpb){
       if(subtabRef.current!=="progression") return;
       if(!isHead) return; /* 박 머리에서만 */
       progBeatCnt.current++;
-      if(progBeatCnt.current >= pbarRef.current*4){
+      if(progBeatCnt.current >= pbarRef.current*(bpb||4)){
         progBeatCnt.current=0;
         var len=PROGRESSIONS[progIdxRef.current].degrees.length;
         setStepIdx(function(s){ return (s+1)%len; });

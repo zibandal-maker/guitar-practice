@@ -1,8 +1,11 @@
 import React from 'react';
 import { useState, useRef, useEffect } from 'react';
-import { JAM_SOLOS, JN, JR, BLUES12_CHORDS, JAM_BASE_ROOT, soloById } from '../../data/solos.js';
+import { JAM_SOLOS, BLUES12_CHORDS, JAM_BASE_ROOT, soloById } from '../../data/solos.js';
 import { SEMITONE_KEY } from '../../lib/theory.js';
 import { useLeadPlayer } from '../../hooks/useLeadPlayer.js';
+import { useBackingTrack } from '../../hooks/useBackingTrack.js';
+import { generate12BarSolo } from '../../lib/soloEngine.js';
+import { getCtx, resumeAudio } from '../../lib/audioEngine.js';
 import { loadJamFavs, saveJamFavs } from '../../lib/storage.js';
 const e = React.createElement;
 
@@ -218,75 +221,6 @@ function layoutSvgBar(bar, opts){
   return items;
 }
 
-/* ========================================================================
-   절차적 12바 생성기 — 코드 진행 위에 마디별 모티프를 음악 제약으로 생성.
-   제약: 마디 첫 음은 코드톤 근처 착지, 도약 ≤ 펜타 2스텝, 마디 끝 음 길이감.
-   ======================================================================== */
-/* A 마이너펜타 박스1 음 풀 (string,fret) — 5프렛 박스 기준 */
-var GEN_POOL = [
-  {s:0,f:5},{s:0,f:8},{s:1,f:5},{s:1,f:7},{s:2,f:5},{s:2,f:7},
-  {s:3,f:5},{s:3,f:7},{s:4,f:5},{s:4,f:8},{s:5,f:5},{s:5,f:8}
-];
-/* 블루노트 ♭5 (A블루스: 6프렛/G줄 등) */
-var GEN_BLUE = [{s:3,f:8},{s:2,f:8}];
-
-function genRand(seed){ /* 간단 LCG */
-  var s=seed||Math.floor(Math.random()*1e9);
-  return function(){ s=(s*1103515245+12345)&0x7fffffff; return s/0x7fffffff; };
-}
-/* 리듬 패턴 풀 (마디=16) */
-var GEN_RHYTHMS = [
-  [4,2,2,4,4],[2,2,4,2,2,4],[4,4,2,2,4],[2,2,2,2,4,4],
-  [4,2,2,2,2,4],[6,2,4,4],[2,2,2,2,2,2,2,2],[4,4,4,4],
-  [3,1,2,2,4,4],[2,2,4,4,2,2]
-];
-function generate12BarSolo(opts){
-  opts=opts||{};
-  var rnd=genRand(opts.seed);
-  var density=opts.density||0.6; /* 음 밀도 */
-  var useBlue=opts.blue!==false;
-  var chords=opts.chords||BLUES12_CHORDS;
-  var bars=[];
-  var prev=GEN_POOL[4]; /* 시작: 3번줄 5프렛 근처 */
-  for(var b=0;b<12;b++){
-    var rhythm=GEN_RHYTHMS[Math.floor(rnd()*GEN_RHYTHMS.length)];
-    var bar=[]; var filled=0;
-    for(var i=0;i<rhythm.length;i++){
-      var d=rhythm[i];
-      /* 쉼표 확률 (밀도 반비례, 마디 끝쪽 더 자주) */
-      if(rnd() > density && i>0){ bar.push(JR(d)); filled+=d; continue; }
-      /* 다음 음: prev 근처에서 선택 (도약 제한) */
-      var cand=nearbyNote(prev, rnd, useBlue);
-      var art="";
-      /* 주법: 긴 음에 벤딩/비브라토, 짧은 연속음에 해머/풀오프 */
-      if(d>=4 && rnd()<0.35){ art=(rnd()<0.5?"b":"~"); }
-      else if(d<=2 && rnd()<0.2){ art=(cand.f>prev.f?"h":"p"); }
-      bar.push(JN(cand.s,cand.f,d,art));
-      prev=cand; filled+=d;
-    }
-    /* 길이 보정: 합이 16 안되면 마지막에 쉼표/연장 */
-    if(filled<16){ bar.push(JR(16-filled)); }
-    else if(filled>16){ /* 초과분 잘라내기 */
-      while(filled>16 && bar.length){ var last=bar.pop(); filled-=(last.d||0); }
-      if(filled<16) bar.push(JR(16-filled));
-    }
-    bars.push(bar);
-  }
-  return {
-    id:"solo_generated", name:"AI 생성 솔로", level:"생성", style:opts.style||"shuffle",
-    scale:"minPenta", bpm:opts.bpm||90, chords:chords,
-    desc:"절차적 생성 — 코드톤 착지·도약 제한·블루노트 경유 규칙 기반. 생성 버튼으로 새로고침.",
-    bars:bars, generated:true
-  };
-}
-function nearbyNote(prev, rnd, useBlue){
-  if(useBlue && rnd()<0.12){ return GEN_BLUE[Math.floor(rnd()*GEN_BLUE.length)]; }
-  /* prev와 같은 줄 ±1 안에서 선택 */
-  var cands=GEN_POOL.filter(function(p){ return Math.abs(p.s-prev.s)<=1; });
-  if(!cands.length) cands=GEN_POOL;
-  return cands[Math.floor(rnd()*cands.length)];
-}
-
 /* ---- 즐겨찾기/저장 (localStorage) ---- */
 
 /* ---- JamSolo 컴포넌트 ---- */
@@ -304,6 +238,8 @@ function JamSolo(props){
   var crMode=useState(false); var callResp=crMode[0]; var setCallResp=crMode[1]; /* call&response 연습 */
   var favs=useState(loadJamFavs()); var favList=favs[0]; var setFavList=favs[1];
   var seedS=useState(1); var seed=seedS[0]; var setSeed=seedS[1];
+  var wb=useState(true); var withBacking=wb[0]; var setWithBacking=wb[1]; /* 백킹 같이 */
+  var bk=useBackingTrack();
 
   /* 현재 솔로: 생성본 우선, 없으면 라이브러리 */
   var base = genSolo || soloById(soloId);
@@ -333,17 +269,42 @@ function JamSolo(props){
   },[lead.stepIdx]);
   useEffect(function(){ if(!lead.playing && props.onHighlight) props.onHighlight(null); },[lead.playing]);
 
-  /* 재생: call&response면 짝수쌍 마디만? → 단순화: 전체 재생.
-     call&response 토글 시 백킹과 맞춰 듣고 따라치는 안내만 표시 */
-  function handlePlay(){ lead.toggle({bpm:bpm, notes:flatRef.current, loop:true}); }
+  /* 재생: 솔로(+백킹)를 같은 오디오 시각에 시작해 박이 딱 맞게.
+     백킹은 이 솔로의 코드 진행·키·스타일(셔플/스윙/스트레이트)을 그대로 쓴다 */
+  function backingConfig(){
+    var groove = base.style==="straight" ? "straight" : (base.style==="swing" ? "swing" : (base.style==="slowblues" ? "slowblues" : "shuffle"));
+    return { keySemi: keySemiC, groove: groove, bpm: bpm,
+      bars: (base.chords||BLUES12_CHORDS).map(function(d){ return { d:d, t:"dom7" }; }),
+      drums:true, bass:true, chords:true };
+  }
+  function startAll(){
+    var ctx=getCtx(); if(!ctx) return;
+    resumeAudio();
+    if(withBacking && window.__smplrStatus!=="ready" && window.__smplrStatus!=="error" && window.loadSmplr) window.loadSmplr();
+    var t0=ctx.currentTime+0.12;
+    lead.start({bpm:bpm, notes:flatRef.current, loop:true, style:base.style, callResp:callResp}, t0);
+    if(withBacking) bk.start(backingConfig(), t0); else bk.stop();
+  }
+  function stopAll(){ lead.stop(); bk.stop(); }
+  function handlePlay(){ if(lead.playing) stopAll(); else startAll(); }
 
   /* 솔로/키/옥타브/생성 바뀌면 재생 중단 (인덱스 안전) */
-  useEffect(function(){ if(lead.playing) lead.stop(); },[soloId, octShift, rootSemiE, genSolo]);
+  useEffect(function(){ if(lead.playing) stopAll(); },[soloId, octShift, rootSemiE, genSolo]);
   useEffect(function(){ setBpm(base.bpm||80); },[soloId, genSolo]);
+  /* 재생 중 설정 반영: 혼자면 BPM을 다음 음부터, 백킹과 같이면 둘 다 1마디부터 새 BPM으로 다시 맞춰 시작 */
+  var firstBpm=useRef(true);
+  useEffect(function(){
+    if(firstBpm.current){ firstBpm.current=false; return; }
+    if(!lead.playing) return;
+    if(bk.playing){ var tm=setTimeout(startAll, 180); return function(){ clearTimeout(tm); }; }
+    lead.update({bpm:bpm});
+  },[bpm]);
+  useEffect(function(){ if(lead.playing) lead.update({callResp:callResp}); },[callResp]);
+  useEffect(function(){ if(!lead.playing) return; if(withBacking) startAll(); else bk.stop(); },[withBacking]);
 
   function doGenerate(){
     var ns=seed+1; setSeed(ns);
-    var g=generate12BarSolo({seed:ns*7919, style:base.style, bpm:bpm, chords:base.chords});
+    var g=generate12BarSolo({seed:ns*7919+Date.now()%100000, style:base.style, bpm:bpm, chords:base.chords||BLUES12_CHORDS});
     setGenSolo(g);
   }
   function clearGenerate(){ setGenSolo(null); }
@@ -506,10 +467,12 @@ function JamSolo(props){
       genSolo? e("button",{className:"mini-btn",onClick:clearGenerate},"\u21a9 \ub77c\uc774\ube0c\ub7ec\ub9ac\ub85c"):null,
       e("button",{className:"mini-btn",onClick:doFav,style:{borderColor:"#0ea5e9",color:"#0369a1"}},"\u2605 \uc800\uc7a5"),
       e("label",{className:"bk-track",style:{fontSize:"12px"}},
-        e("input",{type:"checkbox",checked:callResp,onChange:function(){setCallResp(!callResp);}}),"call&response \uc5f0\uc2b5")
+        e("input",{type:"checkbox",checked:callResp,onChange:function(){setCallResp(!callResp);}}),"call&response \uc5f0\uc2b5"),
+      e("label",{className:"bk-track",style:{fontSize:"12px"}},
+        e("input",{type:"checkbox",checked:withBacking,onChange:function(){setWithBacking(!withBacking);}}),"백킹 같이 (드럼·베이스·피아노)")
     ),
     callResp? e("div",{style:{fontSize:"11px",color:"#6366f1",marginTop:"2px",fontWeight:"700"}},
-      "\ud83d\udd01 \uc9dd\uc218 \ub9c8\ub514(1-2,5-6,9-10)\ub294 call \u00b7 \ud640\uc218 \ub9c8\ub514\ub294 \uc9c1\uc811 \ub530\ub77c\uce58\uae30(response) \u2014 \ubc31\ud0b9\uacfc \ud568\uaed8") : null,
+      "🔁 1-2·5-6·9-10마디는 솔로가 부르고(call), 3-4·7-8·11-12마디는 소리 없이 짚을 자리만 보여줘요 — 내가 따라 칠 차례(response)") : null,
 
     /* 즐겨찾기 목록 */
     favList.length? e("div",{className:"bk-row",style:{marginTop:"4px"}},
@@ -572,9 +535,9 @@ function JamSolo(props){
         onChange:function(ev){ setBpm(parseInt(ev.target.value,10)); }})
     ),
     e("button",{className:"bk-big"+(lead.playing?" playing":""),onClick:handlePlay},
-      lead.playing?"\u25A0 정지":"\u25B6 솔로 재생 (12마디 루프)"),
+      lead.playing?"\u25A0 정지":(withBacking?"\u25B6 솔로 + 백킹 재생 (12마디 루프)":"\u25B6 솔로 재생 (12마디 루프)")),
     e("div",{style:{fontSize:"11px",color:"#8a92b0",marginTop:"6px",textAlign:"center"}},
-      "위 백킹 트랙을 같은 키로 함께 재생하면 12마디 잼 연습이 됩니다")
+      "셔플·스윙 솔로는 뒷박을 셋잇단 느낌으로 밀어 재생합니다 · 백킹은 이 솔로의 키·진행·스타일로 같이 시작해요")
   );
 }
 

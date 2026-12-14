@@ -63,7 +63,7 @@ function idbGetMeta(){
       var out=[];
       rq.onsuccess=function(ev){
         var cur=ev.target.result;
-        if(cur){ var v=cur.value; out.push({id:v.id,name:v.name,type:v.type,order:v.order||0,analysis:v.analysis||null,transcription:v.transcription||null,pianoTranscription:v.pianoTranscription||null}); cur.continue(); }
+        if(cur){ var v=cur.value; out.push({id:v.id,name:v.name,type:v.type,order:v.order||0,analysis:v.analysis||null,transcription:v.transcription||null,pianoTranscription:v.pianoTranscription||null,source:v.source||null,ytId:v.ytId||null,ytStart:v.ytStart||0}); cur.continue(); }
         else res(out);
       };
       rq.onerror=function(){rej(rq.error);};

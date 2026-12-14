@@ -1,5 +1,6 @@
 /* smplr 샘플 악기 로더 — 준비되면 window.__smplr 에 연결.
    백킹 트랙이 이걸 폴링해서 있으면 실제 샘플, 없으면 합성음 폴백. */
+import { getCtx, getMaster } from './audioEngine.js';
 window.__smplrStatus = "idle"; /* idle / loading / ready / error */
 window.__smplr = null;
 window.__smplrDrumKit = "TR-808"; /* 현재 드럼머신 */
@@ -30,18 +31,18 @@ window.loadSmplr = async function(){
   try{
     var mod = await import("smplr");
     window.__smplrMod = mod;
-    var ctx = window.__bkCtx || new (window.AudioContext||window.webkitAudioContext)();
-    window.__bkCtx = ctx;
+    var ctx = getCtx(); /* 공용 컨텍스트 */
+    var dest = getMaster();
     /* 가용 드럼머신 목록 (런타임) */
     try{ if(mod.getDrumMachineNames){ var names=mod.getDrumMachineNames(); if(names&&names.length) window.__smplrDrumNames=names; } }catch(e){}
     /* 드럼머신: 현재 선택된 킷 */
     var kit = window.__smplrDrumKit;
     if(window.__smplrDrumNames.indexOf(kit)===-1) kit=window.__smplrDrumNames[0];
     window.__smplrDrumKit=kit;
-    var drums = new mod.DrumMachine(ctx, { instrument: kit, volume: 110 });
-    var piano = new mod.SplendidGrandPiano(ctx, { volume: 88 });
+    var drums = new mod.DrumMachine(ctx, { instrument: kit, volume: 110, destination: dest });
+    var piano = new mod.SplendidGrandPiano(ctx, { volume: 88, destination: dest });
     /* 베이스: 어쿠스틱 베이스 (블루스 워킹 정석) */
-    var bass  = new mod.Soundfont(ctx, { instrument: "acoustic_bass", volume: 115 });
+    var bass  = new mod.Soundfont(ctx, { instrument: "acoustic_bass", volume: 115, destination: dest });
     await Promise.all([drums.load, piano.load, bass.load]);
     /* 리버브: 피아노에만 살짝 (드럼은 메인 출력 유지) */
     var reverb=null;
@@ -69,8 +70,8 @@ window.changeDrumKit = async function(kit){
   window.__smplrDrumKit = kit;
   if(window.__smplrStatus!=="ready" || !window.__smplr) return;
   try{
-    var mod=window.__smplrMod, ctx=window.__bkCtx;
-    var nd=new mod.DrumMachine(ctx, { instrument: kit, volume: 110 });
+    var mod=window.__smplrMod, ctx=getCtx();
+    var nd=new mod.DrumMachine(ctx, { instrument: kit, volume: 110, destination: getMaster() });
     await nd.load;
     var groups=[]; try{ groups=nd.getGroupNames()||[]; }catch(e){}
     var drumMap=window.mapDrumGroups(groups);

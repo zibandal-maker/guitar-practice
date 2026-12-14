@@ -1,6 +1,15 @@
 import React from 'react';
 import { useState, useRef, useEffect } from 'react';
+import { createStepSequencer, strum } from '../../lib/stepSequencer.js';
+import { clickBuffer } from '../../lib/metronome.js';
+import { getMaster } from '../../lib/audioEngine.js';
 const e = React.createElement;
+
+/* 오디오 시각 t에 클릭 예약 (메트로놈과 같은 우드블록 소리). level: 2=강, 1=중, 0=약 */
+function clickAt(ctx, level, t){
+  var src=ctx.createBufferSource(); src.buffer=clickBuffer(ctx, level);
+  src.connect(getMaster()); src.start(t);
+}
 
 var RHYTHM_PATTERNS = [
   {name:"기본 4/4", diff:1, grid:[1,0,0,0, 2,0,0,0, 2,0,0,0, 2,0,0,0]},
@@ -20,37 +29,20 @@ function useRhythmEngine(){
   var pl=useState(false); var playing=pl[0]; var setPlaying=pl[1];
   var bp=useState(80); var bpm=bp[0]; var setBpm=bp[1];
   var st=useState(-1); var step=st[0]; var setStep=st[1];
-  var timerRef=useRef(null); var stepRef=useRef(0);
   var bpmRef=useRef(80); bpmRef.current=bpm;
-  var gridRef=useRef([]);
-  var ctxRef=useRef(null);
-  function ensureCtx(){ if(!ctxRef.current){ try{ctxRef.current=new (window.AudioContext||window.webkitAudioContext)();}catch(e){ctxRef.current=null;} } return ctxRef.current; }
-  function click(type){
-    var ctx=ensureCtx(); if(!ctx) return;
-    var osc=ctx.createOscillator(); var g=ctx.createGain();
-    osc.frequency.value = type===1?1320:(type===2?880:660);
-    g.gain.setValueAtTime(0.0001,ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(type===1?0.5:0.3,ctx.currentTime+0.001);
-    g.gain.exponentialRampToValueAtTime(0.0001,ctx.currentTime+0.05);
-    osc.connect(g); g.connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime+0.06);
+  var gridRef=useRef([]); var seqRef=useRef(null); var playingRef=useRef(false);
+  function seq(){
+    if(!seqRef.current) seqRef.current=createStepSequencer({ stepsPerBeat:4,
+      getBpm:function(){ return bpmRef.current; },
+      onStep:function(i, t, ctx){ var v=gridRef.current[i%16]||0; if(v>0) clickAt(ctx, v===1?2:1, t); },
+      onUi:function(i){ setStep(i%16); } });
+    return seqRef.current;
   }
-  function start(grid){
-    var ctx=ensureCtx(); if(ctx&&ctx.state==="suspended"){try{ctx.resume();}catch(e){}}
-    gridRef.current=grid; setPlaying(true); stepRef.current=0;
-    function tick(){
-      var s=stepRef.current%16;
-      var v=gridRef.current[s]||0;
-      if(v>0) click(v);
-      setStep(s);
-      stepRef.current++;
-      timerRef.current=setTimeout(tick, (60000/bpmRef.current)/4); /* 16분 간격 */
-    }
-    tick();
-  }
-  function stop(){ setPlaying(false); if(timerRef.current){clearTimeout(timerRef.current);timerRef.current=null;} setStep(-1); stepRef.current=0; }
-  useEffect(function(){ return function(){ if(timerRef.current) clearTimeout(timerRef.current); }; },[]);
+  function start(grid){ gridRef.current=grid; playingRef.current=true; setPlaying(true); seq().start(); }
+  function stop(){ playingRef.current=false; setPlaying(false); seq().stop(); setStep(-1); }
+  useEffect(function(){ return function(){ if(seqRef.current) seqRef.current.stop(); }; },[]);
   return {playing:playing,bpm:bpm,setBpm:setBpm,step:step,
-    toggle:function(grid){ if(playing) stop(); else start(grid); }, stop:stop, setGrid:function(g){gridRef.current=g;}};
+    toggle:function(grid){ if(playingRef.current) stop(); else start(grid); }, stop:stop, setGrid:function(g){gridRef.current=g;}};
 }
 
 /* 16분 그리드 시각화 */
@@ -190,53 +182,21 @@ function useStrumEngine(){
   var pl=useState(false); var playing=pl[0]; var setPlaying=pl[1];
   var bp=useState(80); var bpm=bp[0]; var setBpm=bp[1];
   var st=useState(-1); var step=st[0]; var setStep=st[1];
-  var timerRef=useRef(null); var stepRef=useRef(0); var gridRef=useRef([]);
   var bpmRef=useRef(80); bpmRef.current=bpm;
-  var ctxRef=useRef(null);
-  function ensureCtx(){ if(!ctxRef.current){try{ctxRef.current=new(window.AudioContext||window.webkitAudioContext)();}catch(e){ctxRef.current=null;}} return ctxRef.current; }
-  function voice(type){
-    var ctx=ensureCtx(); if(!ctx)return;
-    var t=ctx.currentTime;
-    if(type===3){ /* 뮤트: 짧은 노이즈 버스트 */
-      var bufSize=ctx.sampleRate*0.05;
-      var buf=ctx.createBuffer(1,bufSize,ctx.sampleRate);
-      var data=buf.getChannelData(0);
-      for(var i=0;i<bufSize;i++) data[i]=(Math.random()*2-1)*Math.pow(1-i/bufSize,2);
-      var src=ctx.createBufferSource(); src.buffer=buf;
-      var bp2=ctx.createBiquadFilter(); bp2.type="bandpass"; bp2.frequency.value=2500; bp2.Q.value=1.2;
-      var g=ctx.createGain(); g.gain.setValueAtTime(0.35,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.05);
-      src.connect(bp2); bp2.connect(g); g.connect(ctx.destination); src.start(t); src.stop(t+0.06);
-      return;
-    }
-    /* 다운/업: 화음성 톤 (여러 오실레이터). 다운은 낮은 기음 + 길게, 업은 높고 짧게 */
-    var freqs = type===1 ? [196,294,392] : [392,494,587]; /* G3코드성 / 높은쪽 */
-    var dur = type===1 ? 0.18 : 0.10;
-    var peak = type===1 ? 0.22 : 0.15;
-    freqs.forEach(function(f,idx){
-      var o=ctx.createOscillator(); o.type="triangle"; o.frequency.value=f;
-      var g=ctx.createGain();
-      var startT=t+idx*0.006; /* 스트럼 느낌: 현마다 미세 시차 */
-      g.gain.setValueAtTime(0.0001,startT);
-      g.gain.exponentialRampToValueAtTime(peak,startT+0.004);
-      g.gain.exponentialRampToValueAtTime(0.0001,startT+dur);
-      o.connect(g); g.connect(ctx.destination); o.start(startT); o.stop(startT+dur+0.02);
-    });
+  var gridRef=useRef([]); var seqRef=useRef(null); var playingRef=useRef(false);
+  /* 소리: 예전 삼각파 3개 → 열린 G 코드를 줄 합성으로 실제로 긁는 소리(다운/업/뮤트 구분) */
+  function seq(){
+    if(!seqRef.current) seqRef.current=createStepSequencer({ stepsPerBeat:4,
+      getBpm:function(){ return bpmRef.current; },
+      onStep:function(i, t, ctx){ var v=gridRef.current[i%16]||0; if(v>0) strum(ctx, v, t); },
+      onUi:function(i){ setStep(i%16); } });
+    return seqRef.current;
   }
-  function start(grid){
-    var ctx=ensureCtx(); if(ctx&&ctx.state==="suspended"){try{ctx.resume();}catch(e){}}
-    gridRef.current=grid; setPlaying(true); stepRef.current=0;
-    function tick(){
-      var s=stepRef.current%16; var v=gridRef.current[s]||0;
-      if(v>0) voice(v);
-      setStep(s); stepRef.current++;
-      timerRef.current=setTimeout(tick,(60000/bpmRef.current)/4);
-    }
-    tick();
-  }
-  function stop(){ setPlaying(false); if(timerRef.current){clearTimeout(timerRef.current);timerRef.current=null;} setStep(-1); stepRef.current=0; }
-  useEffect(function(){ return function(){ if(timerRef.current) clearTimeout(timerRef.current); }; },[]);
+  function start(grid){ gridRef.current=grid; playingRef.current=true; setPlaying(true); seq().start(); }
+  function stop(){ playingRef.current=false; setPlaying(false); seq().stop(); setStep(-1); }
+  useEffect(function(){ return function(){ if(seqRef.current) seqRef.current.stop(); }; },[]);
   return {playing:playing,bpm:bpm,setBpm:setBpm,step:step,
-    toggle:function(g){ if(playing)stop(); else start(g); }, stop:stop, setGrid:function(g){gridRef.current=g;}};
+    toggle:function(g){ if(playingRef.current)stop(); else start(g); }, stop:stop, setGrid:function(g){gridRef.current=g;}};
 }
 
 /* 스트럼 그리드 시각화 (D/U/X 화살표, 16분 4박 그룹) */
@@ -303,10 +263,8 @@ function RhythmChallenge(props){
   var patState=useState([]); var pattern=patState[0]; var setPattern=patState[1];
   var nextState=useState([]); var nextPat=nextState[0]; var setNextPat=nextState[1];
   var posState=useState(-1); var pos=posState[0]; var setPos=posState[1];
-  var metroRef=useRef(null); var beatRef=useRef(0);
   var intRef=useRef(2); intRef.current=interval;
   var diffRef=useRef("Medium"); diffRef.current=diff;
-  var ctxRef=useRef(null);
 
   function genPattern(){
     var len=8; /* 8분음표 8개 */
@@ -318,40 +276,30 @@ function RhythmChallenge(props){
     }
     return arr;
   }
-  function ensureCtx(){ if(!ctxRef.current){try{ctxRef.current=new(window.AudioContext||window.webkitAudioContext)();}catch(e){ctxRef.current=null;}} return ctxRef.current; }
-  function click(accent){
-    var ctx=ensureCtx(); if(!ctx)return;
-    var o=ctx.createOscillator(),g=ctx.createGain();
-    o.frequency.value=accent?1320:880;
-    g.gain.setValueAtTime(0.0001,ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.4,ctx.currentTime+0.001);
-    g.gain.exponentialRampToValueAtTime(0.0001,ctx.currentTime+0.05);
-    o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+0.06);
+  var bpmRef=useRef(props.bpm); bpmRef.current=props.bpm;
+  var nextRef=useRef([]); nextRef.current=nextPat;
+  var seqRef=useRef(null);
+  /* 8분음표 단위 시퀀서: 클릭은 오디오 시각에 예약, 패턴 교체는 그 마디 첫 클릭 소리에 맞춰 화면 갱신 */
+  function seq(){
+    if(!seqRef.current) seqRef.current=createStepSequencer({ stepsPerBeat:2,
+      getBpm:function(){ return bpmRef.current; },
+      onStep:function(i, t, ctx){ clickAt(ctx, (i%8)===0?2:((i%2)===0?1:0), t); },
+      onUi:function(i){
+        setPos(i%8);
+        if(i>0 && i % (intRef.current*8) === 0){
+          setPattern(nextRef.current && nextRef.current.length ? nextRef.current : genPattern());
+          setNextPat(genPattern());
+        }
+      } });
+    return seqRef.current;
   }
   function start(){
-    var ctx=ensureCtx(); if(ctx&&ctx.state==="suspended"){try{ctx.resume();}catch(e){}}
     setRunning(true);
     var p=genPattern(); setPattern(p); setNextPat(genPattern());
-    beatRef.current=0;
-    var bpm=props.bpm;
-    function tick(){
-      var halfBeat=beatRef.current%8; /* 8분음표 단위 */
-      click(halfBeat===0);
-      setPos(halfBeat);
-      beatRef.current++;
-      /* interval 마디 = interval*8 8분음표마다 패턴 교체 */
-      if(beatRef.current % (intRef.current*8) === 0){
-        setPattern(function(prev){ return window.__nextPat||genPattern(); });
-        setNextPat(genPattern());
-      }
-      metroRef.current=setTimeout(tick, (60000/bpm)/2); /* 8분음표 간격 */
-    }
-    tick();
+    seq().start();
   }
-  function stop(){ setRunning(false); if(metroRef.current){clearTimeout(metroRef.current);metroRef.current=null;} setPos(-1); }
-  useEffect(function(){ return function(){ if(metroRef.current) clearTimeout(metroRef.current); }; },[]);
-  /* nextPat을 전역에 보관해 클로저 문제 회피 */
-  useEffect(function(){ window.__nextPat=nextPat; },[nextPat]);
+  function stop(){ setRunning(false); seq().stop(); setPos(-1); }
+  useEffect(function(){ return function(){ if(seqRef.current) seqRef.current.stop(); }; },[]);
 
   return e("div",{className:"card"},
     e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap"}},
