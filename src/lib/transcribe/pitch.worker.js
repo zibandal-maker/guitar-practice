@@ -3,8 +3,19 @@
 import * as tf from '@tensorflow/tfjs';
 import { BasicPitch } from '@spotify/basic-pitch/esm/inference.js';
 
-async function pickBackend(){
-  var order = (typeof OffscreenCanvas !== 'undefined') ? ['webgl', 'cpu'] : ['cpu'];
+/* tf.js 3.x의 WebGL 백엔드는 GPU 결과를 기다릴 때 `if(!window || …)`로 window를 직접 참조한다.
+   워커에는 window가 없어 이 줄이 ReferenceError를 내고, 비동기 콜백 안이라 잡히지 않아
+   0%에서 영원히 멈췄다. 값이 undefined인 window를 만들어 두면 typeof 검사는 그대로 'undefined'이고
+   위 분기는 평범한 setTimeout으로 간다. */
+if (typeof self !== 'undefined' && !('window' in self)) { self.window = undefined; }
+
+/* 비동기 콜백 안에서 난 오류도 메인에 알린다(조용히 멈추지 않게). */
+function postErr(e){ self.postMessage({ type:'error', msg: String(e && (e.message || e.reason && e.reason.message || e.reason) || e) }); }
+self.addEventListener('error', function(ev){ postErr(ev.error || ev.message); });
+self.addEventListener('unhandledrejection', function(ev){ postErr(ev.reason); });
+
+async function pickBackend(forceCpu){
+  var order = (!forceCpu && typeof OffscreenCanvas !== 'undefined') ? ['webgl', 'cpu'] : ['cpu'];
   for(var i=0; i<order.length; i++){
     try{ if(await tf.setBackend(order[i])){ await tf.ready(); return order[i]; } }catch(e){}
   }
@@ -19,7 +30,7 @@ self.onmessage = async function(ev){
   var d = ev.data || {};
   if(d.cmd !== 'run') return;
   try{
-    var backend = await pickBackend();
+    var backend = await pickBackend(!!d.forceCpu);
     var bp = new BasicPitch(d.modelUrl);
     var F = [], O = [], C = [];
     await bp.evaluateModel(d.samples, function(f, o, c){
@@ -31,6 +42,6 @@ self.onmessage = async function(ev){
     self.postMessage({ type:'done', n: n, nb: nb, nc: nc, frames: fa, onsets: oa, contours: ca, backend: backend },
       [fa.buffer, oa.buffer, ca.buffer]);
   }catch(err){
-    self.postMessage({ type:'error', msg: String(err && err.message || err) });
+    postErr(err);
   }
 };
