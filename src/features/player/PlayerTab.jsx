@@ -7,11 +7,13 @@ import { BeatPractice, BarTicks } from './BeatPractice.jsx';
 import { StemPanel } from './StemPanel.jsx';
 import { TranscriptionPanel } from './TranscriptionPanel.jsx';
 import { PianoPanel } from './PianoPanel.jsx';
+import { LinkedVideo } from './LinkedVideo.jsx';
 import { idbGetStems, idbStemIds } from '../../lib/storage.js';
 import { mixToWavBlob } from '../../lib/stems/mixer.js';
 const e = React.createElement;
 
-function PlayerTab(){
+function PlayerTab(props){
+  props=props||{};
   var tk=useState([]); var tracks=tk[0]; var setTracks=tk[1]; /* {id,name,buffer,type} */
   var ci=useState(0); var curIdx=ci[0]; var setCurIdx=ci[1];
   var pl=useState(false); var playing=pl[0]; var setPlaying=pl[1];
@@ -26,6 +28,8 @@ function PlayerTab(){
   var favOnly=useState(false); var showFavOnly=favOnly[0]; var setShowFavOnly=favOnly[1];
   var loopMemo=useState(""); var loopMemoVal=loopMemo[0]; var setLoopMemo=loopMemo[1];
   var tagInput=useState(""); var tagInputVal=tagInput[0]; var setTagInput=tagInput[1];
+  var tl=useState(function(){ try{ return localStorage.getItem("gtr_player_tool")||"beat"; }catch(x){ return "beat"; } });
+  var tool=tl[0]; var setTool=function(v){ tl[1](v); try{ localStorage.setItem("gtr_player_tool",v); }catch(x){} };
 
   var audioRef=useRef(null);
   var loopRef=useRef({inT:null, outT:null}); /* 구간반복 */
@@ -82,6 +86,10 @@ function PlayerTab(){
       if(metas.length){
         metas.sort(function(a,b){return (a.order||0)-(b.order||0);});
         setTracks(metas); /* buffer 없는 메타 목록 */
+        if(props.focusId){
+          for(var fi=0;fi<metas.length;fi++){ if(metas[fi].id===props.focusId){ setCurIdx(fi); break; } }
+          if(props.onFocused) props.onFocused();
+        }
       }
     }).catch(function(e){});
   },[]);
@@ -331,173 +339,188 @@ function PlayerTab(){
 
   var lr=loopRef.current;
   var pct=dur>0?(curTime/dur*100):0;
+  var loopObj=(loopStage===2 && lr.inT!==null && lr.outT!==null) ? {inT:lr.inT, outT:lr.outT} : null;
+  var SPEEDS=[0.5,0.6,0.7,0.75,0.8,0.85,0.9,0.95,1,1.1,1.25,1.5];
+  function nudgeSpeed(d){ var i=SPEEDS.indexOf(speed); if(i<0) i=SPEEDS.indexOf(1); i=Math.max(0,Math.min(SPEEDS.length-1,i+d)); setSpeed(SPEEDS[i]); }
+  var TOOLS=[
+    {id:"beat",  label:"🥁 박자"},
+    {id:"stem",  label:"🎚 파트 분리", dot: curTrack && stemIds[curTrack.id]},
+    {id:"guitar",label:"🎸 기타 악보", dot: curTrack && curTrack.transcription},
+    {id:"piano", label:"🎹 피아노",   dot: curTrack && curTrack.pianoTranscription}
+  ];
+  var ytOffset = curTrack ? (getMeta(curTrack.id).ytOffset||0) : 0;
+  function setYtOffset(v){
+    if(!curTrack) return;
+    var nm=Object.assign({},trackMeta); var m=Object.assign({fav:false,tags:[]},nm[curTrack.id]);
+    m.ytOffset=v; nm[curTrack.id]=m; setTrackMeta(nm); saveTrackMeta(nm);
+  }
+  function pickFiles(){ var el=document.getElementById("fileInput"); if(el) el.click(); }
+  var dropProps={
+    onDragOver:function(ev){ if(ev.dataTransfer && Array.prototype.indexOf.call(ev.dataTransfer.types||[],"Files")>=0){ ev.preventDefault(); setDragOver(true); } },
+    onDragLeave:function(ev){ if(ev.currentTarget===ev.target) setDragOver(false); },
+    onDrop:function(ev){ if(ev.dataTransfer && ev.dataTransfer.files.length){ ev.preventDefault(); setDragOver(false); addFiles(ev.dataTransfer.files); } }
+  };
+  var fileInput=e("input",{id:"fileInput",type:"file",accept:"audio/*",multiple:true,style:{display:"none"},
+    onChange:function(ev){ if(ev.target.files.length) addFiles(ev.target.files); ev.target.value=""; }});
 
-  return e("div",null,
-    e("audio",{ref:audioRef,style:{display:"none"}}),
-    /* 단축키 */
-    e("div",{className:"card"},
-      e("div",{className:"shortcut-bar"},
-        e("span",null, e("span",{className:"kbd"},"Space"),"재생/정지"),
-        e("span",null, e("span",{className:"kbd"},"\u2190 \u2192"),"\u00B15초"),
-        e("span",null, e("span",{className:"kbd"},"R"),"구간 IN\u2192OUT\u2192초기화")
-      )
-    ),
-    /* 파일 추가 */
-    e("div",{className:"card"},
-      e("div",{className:"sec-label"},"음악 파일 추가 (MP3 · AAC · WAV · M4A)"),
-      e("div",{className:"dropzone"+(dragOver?" drag":""),
-        onClick:function(){ document.getElementById("fileInput").click(); },
-        onDragOver:function(ev){ ev.preventDefault(); setDragOver(true); },
-        onDragLeave:function(){ setDragOver(false); },
-        onDrop:function(ev){ ev.preventDefault(); setDragOver(false); if(ev.dataTransfer.files.length) addFiles(ev.dataTransfer.files); }},
-        e("div",{className:"dz-t"},"\uD83D\uDCC1 클릭하거나 드래그해서 추가"),
-        e("div",{style:{fontSize:"12px",marginTop:"4px"}},"여러 파일 동시 추가 가능 · IndexedDB 영구 저장")
-      ),
-      e("input",{id:"fileInput",type:"file",accept:"audio/*",multiple:true,style:{display:"none"},
-        onChange:function(ev){ if(ev.target.files.length) addFiles(ev.target.files); ev.target.value=""; }})
-    ),
-    /* 플레이어 본체 */
-    curTrack ? e("div",{className:"card"},
-      e("div",{className:"track-head"},
-        e("div",null,
-          e("div",{className:"track-title"}, curTrack.name + (loadingBuf?" · 불러오는 중…":"")),
-          e("div",{style:{fontSize:"12px",color:"#8a92b0"}}, (curIdx+1)+" / "+tracks.length+"곡")
-        ),
-        e("div",{className:"track-ctrls"},
-          e("button",{className:"step-btn",onClick:function(){ setCurIdx(Math.max(0,curIdx-1)); }},"\u23EE"),
-          e("button",{className:"play-btn"+(playing?" playing":""),onClick:togglePlay}, playing?"\u25A0 정지":"\u25B6 재생"),
-          e("button",{className:"step-btn",onClick:function(){ setCurIdx(Math.min(tracks.length-1,curIdx+1)); }},"\u23ED")
-        )
-      ),
-      /* 시크바 */
-      e("div",{className:"seek-wrap"},
-        e("div",{className:"seek-bar",onClick:function(ev){
-          var rect=ev.currentTarget.getBoundingClientRect();
-          var ratio=(ev.clientX-rect.left)/rect.width; seekTo(ratio*dur);
-        }},
-          e("div",{className:"seek-fill",style:{width:pct+"%"}}),
-          e(BarTicks,{analysis:curTrack.analysis, dur:dur}),
-          (lr.inT!==null&&lr.outT!==null)?e("div",{className:"loop-region",
-            style:{left:(lr.inT/dur*100)+"%",width:((lr.outT-lr.inT)/dur*100)+"%"}}):null,
-          (lr.inT!==null)?e("div",{className:"loop-marker",style:{left:(lr.inT/dur*100)+"%"}}):null,
-          (lr.outT!==null)?e("div",{className:"loop-marker",style:{left:(lr.outT/dur*100)+"%"}}):null,
-          e("div",{className:"seek-handle",style:{left:pct+"%"}})
-        ),
-        e("div",{className:"time-row"},
-          e("span",null, fmtTime(Math.floor(curTime))),
-          e("span",null, fmtTime(Math.floor(dur)))
-        )
-      ),
-      /* 구간반복 */
-      e("div",{className:"loop-box"},
-        e("div",{style:{fontWeight:"700",marginBottom:"8px"}},"\uD83D\uDD01 구간반복"),
-        e("button",{className:"play-btn"+(loopStage>0?" playing":""),onClick:loopButton},
-          loopStage===0?"[ IN/OUT ] 구간 찍기":loopStage===1?"OUT 지점 찍기":"\u25A0 반복 해제"),
-        e("div",{style:{fontSize:"12px",color:"#8a92b0",marginTop:"6px"}},
-          "버튼 1번 = IN · 재생 중 다시 = OUT → 반복 시작 (R키 단축)")
-      ),
-      /* 배속 */
-      e("div",null,
-        e("div",{style:{fontSize:"13px",fontWeight:"700",color:"#8a92b0",marginBottom:"4px"}},"배속 (음정 유지)"),
-        e("div",{className:"speed-row"},
-          [0.5,0.6,0.7,0.8,0.9,1,1.1,1.2,1.5].map(function(s){
-            return e("button",{key:s,className:"speed-btn"+(speed===s?" on":""),
-              onClick:function(){ setSpeed(s); }}, s+"x");
-          })
-        ),
-        e("div",{style:{display:"flex",alignItems:"center",gap:"10px",marginTop:"6px"}},
-          e("span",{style:{fontSize:"18px"}},"\uD83D\uDD0A"),
-          e("input",{type:"range",className:"slider",min:0,max:1,step:0.01,value:vol,
-            onChange:function(ev){ setVol(parseFloat(ev.target.value)); }}),
-          e("span",{style:{fontSize:"12px",color:"#8a92b0",minWidth:"40px"}}, Math.round(vol*100)+"%")
+  /* 곡이 하나도 없을 때: 큰 추가 영역 하나만 */
+  if(!tracks.length){
+    return e("div",dropProps,
+      e("audio",{ref:audioRef,style:{display:"none"}}), fileInput,
+      e("div",{className:"card"},
+        e("div",{className:"dropzone"+(dragOver?" drag":""), onClick:pickFiles},
+          e("div",{className:"dz-t"},"🎧 연습할 곡 파일을 끌어다 놓거나 눌러서 추가"),
+          e("div",{style:{fontSize:"12px",marginTop:"6px"}},"MP3 · M4A · WAV · AAC · 여러 곡 한 번에 · 이 기기에만 저장"),
+          e("div",{style:{fontSize:"12px",marginTop:"4px"}},"유튜브 영상으로 연습하려면 🎬 유튜브 탭에서 '연습 도구로 가져오기'를 쓰세요")
         )
       )
-    ) : e("div",{className:"card"}, e("div",{className:"placeholder"},"음악 파일을 추가하면 여기에 플레이어가 표시됩니다")),
-    /* 박자 분석 · 박자 클릭 · 속도 트레이너 · 타이밍 채점 */
-    curTrack ? e(BeatPractice,{
+    );
+  }
+
+  /* ---------- 왼쪽: 재생기 ---------- */
+  var transport = curTrack ? e("div",{className:"card transport"},
+    curTrack.ytId ? e(LinkedVideo,{key:curTrack.id, ytId:curTrack.ytId, ytStart:curTrack.ytStart||0,
+      offset:ytOffset, onOffset:setYtOffset, audioRef:audioRef}) : null,
+    e("div",{className:"tp-head"},
+      e("div",{className:"tp-title"},
+        e("div",{className:"track-title"}, curTrack.name),
+        e("div",{className:"tp-sub"},
+          (curIdx+1)+" / "+tracks.length+"곡",
+          curTrack.analysis ? " · "+Math.round(curTrack.analysis.bpm)+" BPM" : (anStatus[curTrack.id]==="run"?" · 박자 분석 중…":""),
+          loadingBuf?" · 불러오는 중…":"",
+          gains ? " · 파트 믹스 재생 중" : "")
+      ),
+      e("button",{className:"icon-btn",title:"곡 추가",onClick:pickFiles},"＋ 곡")
+    ),
+    e("div",{className:"seek-wrap"},
+      e("div",{className:"seek-bar",onClick:function(ev){
+        var rect=ev.currentTarget.getBoundingClientRect();
+        seekTo((ev.clientX-rect.left)/rect.width*dur);
+      }},
+        e("div",{className:"seek-fill",style:{width:pct+"%"}}),
+        e(BarTicks,{analysis:curTrack.analysis, dur:dur}),
+        (lr.inT!==null&&lr.outT!==null&&dur>0)?e("div",{className:"loop-region",
+          style:{left:(lr.inT/dur*100)+"%",width:((lr.outT-lr.inT)/dur*100)+"%"}}):null,
+        (lr.inT!==null&&dur>0)?e("div",{className:"loop-marker",style:{left:(lr.inT/dur*100)+"%"}}):null,
+        (lr.outT!==null&&dur>0)?e("div",{className:"loop-marker",style:{left:(lr.outT/dur*100)+"%"}}):null,
+        e("div",{className:"seek-handle",style:{left:pct+"%"}})
+      ),
+      e("div",{className:"time-row"},
+        e("span",null, fmtTime(Math.floor(curTime))),
+        e("span",null, fmtTime(Math.floor(dur)))
+      )
+    ),
+    e("div",{className:"tp-ctrls"},
+      e("button",{className:"step-btn",title:"이전 곡",onClick:function(){ setCurIdx(Math.max(0,curIdx-1)); }},"⏮"),
+      e("button",{className:"step-btn",title:"5초 뒤로 (←)",onClick:function(){ skip(-5); }},"−5s"),
+      e("button",{className:"play-btn tp-play"+(playing?" playing":""),onClick:togglePlay}, playing?"❚❚":"▶"),
+      e("button",{className:"step-btn",title:"5초 앞으로 (→)",onClick:function(){ skip(5); }},"+5s"),
+      e("button",{className:"step-btn",title:"다음 곡",onClick:function(){ setCurIdx(Math.min(tracks.length-1,curIdx+1)); }},"⏭"),
+      e("button",{className:"loop-btn"+(loopStage===1?" arm":loopStage===2?" on":""),title:"구간반복 (R)",onClick:loopButton},
+        loopStage===0?"🔁 구간":loopStage===1?"끝 지점 찍기":"🔁 해제")
+    ),
+    e("div",{className:"tp-row"},
+      e("span",{className:"tp-k"},"속도"),
+      e("button",{className:"step-btn sm",onClick:function(){ nudgeSpeed(-1); }},"−"),
+      e("b",{className:"tp-v"+(speed!==1?" mod":"")}, Math.round(speed*100)+"%"),
+      e("button",{className:"step-btn sm",onClick:function(){ nudgeSpeed(1); }},"+"),
+      speed!==1 ? e("button",{className:"icon-btn sm",onClick:function(){ setSpeed(1); }},"원래대로") : null,
+      e("span",{className:"tp-k",style:{marginLeft:"auto"}},"🔊"),
+      e("input",{type:"range",className:"slider vol",min:0,max:1,step:0.01,value:vol,
+        onChange:function(ev){ setVol(parseFloat(ev.target.value)); }})
+    ),
+    e("div",{className:"tp-hint"},"Space 재생 · ←→ 5초 · R 구간 · 음정은 그대로 속도만 바뀌어요")
+  ) : null;
+
+  /* 저장 구간 (접기) */
+  var loopsBox = curTrack ? e("details",{className:"card fold", open: loopStage===2 || undefined},
+    e("summary",null,"📌 저장된 구간 ", e("span",{className:"cnt"},loops.length)),
+    e("div",{style:{display:"flex",gap:"8px",margin:"8px 0"}},
+      e("input",{className:"memo-in",placeholder:loopStage===2?"이 구간 이름 (예: 솔로 1절)":"먼저 🔁 구간을 찍으세요",value:loopMemoVal,
+        disabled:loopStage!==2, onChange:function(ev){ setLoopMemo(ev.target.value); }}),
+      e("button",{className:"save-btn",disabled:loopStage!==2,onClick:saveLoopRegion},"저장")
+    ),
+    loops.map(function(l){
+      return e("div",{key:l.id,className:"saved-loop"},
+        e("div",{style:{flex:1,cursor:"pointer"},onClick:function(){ gotoLoop(l); }},
+          e("div",{style:{fontWeight:"700"}},l.memo),
+          e("div",{style:{fontSize:"11px",color:"#8a92b0"}}, fmtTime(Math.floor(l.inT))+" ~ "+fmtTime(Math.floor(l.outT))+" · "+l.track)
+        ),
+        e("button",{className:"icon-btn",onClick:function(){ gotoLoop(l); }},"▶"),
+        e("button",{className:"icon-btn",onClick:function(){ delLoop(l.id); }},"×")
+      );
+    })
+  ) : null;
+
+  /* 곡 목록 */
+  var library = e("div",{className:"card lib"},
+    e("div",{className:"lib-head"},
+      e("div",{className:"sec-label",style:{marginBottom:0}},"곡 목록 "+tracks.length),
+      e("div",{className:"lib-filters"},
+        e("button",{className:"tag-filter"+(showFavOnly?" on":""),onClick:function(){ setShowFavOnly(!showFavOnly); }},"★"),
+        allTags().map(function(tg){
+          return e("button",{key:tg,className:"tag-filter"+(tagFilter===tg?" on":""),
+            onClick:function(){ setTagFilter(tagFilter===tg?null:tg); }},"#"+tg);
+        }),
+        e("button",{className:"icon-btn sm",onClick:pickFiles},"＋ 곡"),
+        e("button",{className:"icon-btn sm danger",onClick:clearAll},"전체 삭제")
+      )
+    ),
+    e("div",{className:"lib-list"},
+      visibleTracks().map(function(o){
+        var m=getMeta(o.t.id); var cur=curIdx===o.i;
+        return e("div",{key:o.t.id,className:"playlist-item"+(cur?" cur":"")},
+          e("div",{style:{flex:1,minWidth:0,cursor:"pointer"},onClick:function(){ setCurIdx(o.i); }},
+            e("div",{className:"pl-name"}, o.t.ytId?"🎬 ":"", o.t.name.replace(/^🎬 /,""),
+              o.t.analysis ? e("span",{className:"pl-bpm"}, Math.round(o.t.analysis.bpm)) :
+              (anStatus[o.t.id]==="run" ? e("span",{className:"pl-bpm"},"…") : null),
+              stemIds[o.t.id] ? e("span",{className:"pl-flag",title:"파트 분리됨"},"🎚") : null),
+            (cur || m.tags.length) ? e("div",{style:{marginTop:"2px"}},
+              m.tags.map(function(tg){
+                return e("span",{key:tg,className:"tag-chip",onClick:function(ev){ ev.stopPropagation(); removeTag(o.t.id,tg); }},"#"+tg+" ×");
+              }),
+              cur ? e("input",{className:"tag-input",placeholder:"+태그",
+                value:tagInputVal, onClick:function(ev){ ev.stopPropagation(); }, onChange:function(ev){setTagInput(ev.target.value);},
+                onKeyDown:function(ev){ if(ev.key==="Enter"){ addTag(o.t.id,tagInputVal); } }}) : null
+            ) : null
+          ),
+          e("button",{className:"star-btn",onClick:function(){ toggleFav(o.t.id); },
+            style:{color:m.fav?"var(--yellow)":"#cfd6ea"}}, m.fav?"★":"☆"),
+          e("button",{className:"icon-btn sm",onClick:function(){ deleteTrack(o.t.id); }},"×")
+        );
+      })
+    )
+  );
+
+  /* ---------- 오른쪽: 연습 도구 (한 번에 하나만 보이게) ---------- */
+  function toolPane(id, el){ return e("div",{key:id, className:"tool-body", style:{display:tool===id?"block":"none"}}, el); }
+  var tools = curTrack ? e("div",{className:"card tools"},
+    e("div",{className:"tool-tabs"},
+      TOOLS.map(function(t){
+        return e("button",{key:t.id, className:tool===t.id?"on":"", onClick:function(){ setTool(t.id); }},
+          t.label, t.dot ? e("i",{className:"tool-dot"}) : null);
+      })
+    ),
+    toolPane("beat", e(BeatPractice,{
       audioRef:audioRef, track:curTrack, analysis:curTrack.analysis||null, status:anStatus[curTrack.id]||null,
       onReanalyze:function(opts){ runAnalysis(curTrack.id, opts); },
       onUpdateAnalysis:function(patch){ patchAnalysis(curTrack.id, patch); },
       speed:speed, setSpeed:setSpeed, playing:playing, loopActive:loopStage===2, loopWrapRef:loopWrapRef
-    }) : null,
-    /* 파트 분리 · 파트 믹서 */
-    curTrack ? e(StemPanel,{ key:"stem_"+curTrack.id, track:curTrack, stemRec:stemRec, onStems:onStems, getBuffer:getBuffer,
-      gains:gains, onGains:setGains }) : null,
-    /* 악보·타브 추출 (초안) */
-    curTrack ? e(TranscriptionPanel,{ track:curTrack, analysis:curTrack.analysis||null, stemRec:stemRec,
-      loop:(loopStage===2 && lr.inT!==null && lr.outT!==null) ? {inT:lr.inT, outT:lr.outT} : null,
-      getBuffer:getBuffer, seekTo:function(t){ seekTo(t); },
-      onSaved:function(tr){ onTranscriptionSaved(curTrack.id, tr); } }) : null,
-    /* 피아노 채보 (초안) */
-    curTrack ? e(PianoPanel,{ track:curTrack, analysis:curTrack.analysis||null, stemRec:stemRec,
-      loop:(loopStage===2 && lr.inT!==null && lr.outT!==null) ? {inT:lr.inT, outT:lr.outT} : null,
-      getBuffer:getBuffer, seekTo:function(t){ seekTo(t); },
-      onSaved:function(tr){ onPianoSaved(curTrack.id, tr); } }) : null,
-    /* 저장된 구간 */
-    curTrack ? e("div",{className:"card"},
-      e("div",{style:{display:"flex",justifyContent:"space-between"}},
-        e("div",{className:"sec-label"},"\uD83D\uDCCC 저장된 구간"),
-        e("span",{style:{fontSize:"12px",color:"#8a92b0"}}, loops.length+"/100")
-      ),
-      e("div",{style:{display:"flex",gap:"8px",marginBottom:"8px"}},
-        e("input",{className:"memo-in",placeholder:"구간 메모 (예: 인트로, 솔로 1절...)",value:loopMemoVal,
-          onChange:function(ev){ setLoopMemo(ev.target.value); }}),
-        e("button",{className:"save-btn",onClick:saveLoopRegion},"\uD83D\uDCBE 저장")
-      ),
-      loops.map(function(l,i){
-        return e("div",{key:l.id,className:"saved-loop"},
-          e("div",{className:"pl-num"},i+1),
-          e("div",{style:{flex:1}},
-            e("div",{style:{fontWeight:"700"}},l.memo),
-            e("div",{style:{fontSize:"11px",color:"#8a92b0"}}, fmtTime(Math.floor(l.inT))+" ~ "+fmtTime(Math.floor(l.outT))+" · "+l.track)
-          ),
-          e("button",{className:"icon-btn",onClick:function(){ gotoLoop(l); }},"\u25B6 이동"),
-          e("button",{className:"icon-btn",onClick:function(){ delLoop(l.id); }},"\u00D7")
-        );
-      })
-    ) : null,
-    /* 플레이리스트 + 즐겨찾기/태그 */
-    tracks.length>0 ? e("div",{className:"card"},
-      e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:"8px"}},
-        e("div",{className:"sec-label"},"플레이리스트 ("+tracks.length+"곡) — 앱 재시작 후에도 유지"),
-        e("div",null,
-          e("button",{className:"tag-filter"+(showFavOnly?" on":""),onClick:function(){ setShowFavOnly(!showFavOnly); }},"\u2605 즐겨찾기만"),
-          e("button",{className:"icon-btn",style:{marginLeft:"6px",color:"var(--red)",borderColor:"var(--red)"},onClick:clearAll},"전체 삭제")
-        )
-      ),
-      /* 태그 필터 바 */
-      allTags().length>0 ? e("div",{style:{display:"flex",gap:"6px",flexWrap:"wrap",margin:"8px 0"}},
-        e("button",{className:"tag-filter"+(tagFilter===null?" on":""),onClick:function(){ setTagFilter(null); }},"전체"),
-        allTags().map(function(tg){
-          return e("button",{key:tg,className:"tag-filter"+(tagFilter===tg?" on":""),
-            onClick:function(){ setTagFilter(tagFilter===tg?null:tg); }},"\uD83C\uDFF7 "+tg);
-        })
-      ) : null,
-      e("div",{style:{marginTop:"8px"}},
-        visibleTracks().map(function(o){
-          var m=getMeta(o.t.id);
-          return e("div",{key:o.t.id,className:"playlist-item"+(curIdx===o.i?" cur":"")},
-            e("div",{className:"pl-num",onClick:function(){ setCurIdx(o.i); }},o.i+1),
-            e("div",{style:{flex:1,cursor:"pointer"},onClick:function(){ setCurIdx(o.i); }},
-              e("div",{className:"pl-name"},o.t.name,
-                o.t.analysis ? e("span",{className:"pl-bpm"}, Math.round(o.t.analysis.bpm)+" BPM") :
-                (anStatus[o.t.id]==="run" ? e("span",{className:"pl-bpm"},"분석 중…") : null)),
-              e("div",{style:{marginTop:"2px"}},
-                m.tags.map(function(tg){
-                  return e("span",{key:tg,className:"tag-chip",onClick:function(){ removeTag(o.t.id,tg); }},"\uD83C\uDFF7 "+tg+" \u00D7");
-                }),
-                (curIdx===o.i)?e("input",{className:"tag-input",placeholder:"+태그(Enter)",
-                  value:tagInputVal, onChange:function(ev){setTagInput(ev.target.value);},
-                  onKeyDown:function(ev){ if(ev.key==="Enter"){ addTag(o.t.id,tagInputVal); } }}):null
-              )
-            ),
-            e("button",{className:"star-btn",onClick:function(){ toggleFav(o.t.id); },
-              style:{color:m.fav?"var(--yellow)":"#cfd6ea"}}, m.fav?"\u2605":"\u2606"),
-            e("button",{className:"icon-btn",onClick:function(){ deleteTrack(o.t.id); }},"\u00D7")
-          );
-        })
-      )
-    ) : null
+    })),
+    toolPane("stem", e(StemPanel,{ key:"stem_"+curTrack.id, track:curTrack, stemRec:stemRec, onStems:onStems, getBuffer:getBuffer,
+      gains:gains, onGains:setGains })),
+    toolPane("guitar", e(TranscriptionPanel,{ track:curTrack, analysis:curTrack.analysis||null, stemRec:stemRec,
+      loop:loopObj, getBuffer:getBuffer, seekTo:function(t){ seekTo(t); },
+      onSaved:function(tr){ onTranscriptionSaved(curTrack.id, tr); } })),
+    toolPane("piano", e(PianoPanel,{ track:curTrack, analysis:curTrack.analysis||null, stemRec:stemRec,
+      loop:loopObj, getBuffer:getBuffer, seekTo:function(t){ seekTo(t); },
+      onSaved:function(tr){ onPianoSaved(curTrack.id, tr); } }))
+  ) : null;
+
+  return e("div",Object.assign({className:"player-layout"+(dragOver?" drag":"")},dropProps),
+    e("audio",{ref:audioRef,style:{display:"none"}}), fileInput,
+    e("div",{className:"pl-left"}, transport, loopsBox, library),
+    e("div",{className:"pl-right"}, tools)
   );
 }
 

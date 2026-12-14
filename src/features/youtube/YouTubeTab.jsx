@@ -2,10 +2,12 @@ import React from 'react';
 import { useState, useRef, useEffect } from 'react';
 import { loadYT, parseVideoId } from '../../lib/youtube.js';
 import { fmtTime } from '../../lib/timer.js';
+import { YtImport } from './YtImport.jsx';
 import { loadYtVideos, saveYtVideos, loadYtLoops, saveYtLoops } from '../../lib/storage.js';
 const e = React.createElement;
 
-function YouTubeTab(){
+function YouTubeTab(props){
+  props=props||{};
   var vd=useState(loadYtVideos()); var videos=vd[0]; var setVideos=vd[1];
   var ci=useState(0); var curIdx=ci[0]; var setCurIdx=ci[1];
   var rd=useState(false); var ready=rd[0]; var setReady=rd[1];
@@ -157,24 +159,17 @@ function YouTubeTab(){
   var lr=loopRef.current;
   var pct=dur>0?(curTime/dur*100):0;
 
-  return e("div",null,
+  return e("div",{className:"yt-layout"},
+   e("div",{className:"yt-main"},
     /* 링크 추가 */
     e("div",{className:"card"},
-      e("div",{className:"sec-label"},"🎬 유튜브 링크 추가"),
-      e("div",{style:{display:"flex",gap:"8px",flexWrap:"wrap"}},
-        e("input",{className:"memo-in", placeholder:"유튜브 링크 붙여넣기 (youtube.com/watch?v=… · youtu.be/…)",
+      e("div",{style:{display:"flex",gap:"8px"}},
+        e("input",{className:"memo-in", placeholder:"🎬 유튜브 링크 붙여넣기 (youtube.com/watch?v=… · youtu.be/…)",
           value:urlInput, onChange:function(ev){ setUrlInput(ev.target.value); },
           onKeyDown:function(ev){ if(ev.key==="Enter") addVideo(); }}),
-        e("button",{className:"save-btn", onClick:addVideo},"＋ 추가")
+        e("button",{className:"save-btn", onClick:addVideo},"추가")
       ),
-      e("div",{className:"shortcut-bar",style:{marginTop:"10px"}},
-        e("span",null, e("span",{className:"kbd"},"Space"),"재생/정지"),
-        e("span",null, e("span",{className:"kbd"},"← →"),"±5초"),
-        e("span",null, e("span",{className:"kbd"},"R"),"구간 IN→OUT→해제"),
-        e("span",null, e("span",{className:"kbd"},"↑ ↓"),"배속 ±0.05"),
-        e("span",null, e("span",{className:"kbd"},"Shift+↑↓"),"배속 ±0.1"),
-        e("span",null, e("span",{className:"kbd"},"0"),"배속 1×")
-      )
+      e("div",{className:"tp-hint",style:{marginTop:"8px"}},"Space 재생 · ←→ 5초 · R 구간 · ↑↓ 배속 ±0.05 (Shift ±0.1) · 0 배속 1×")
     ),
     /* 플레이어 프레임 */
     e("div",{className:"card"},
@@ -233,6 +228,9 @@ function YouTubeTab(){
         )
       ) : null
     ),
+   ),
+   e("div",{className:"yt-side"},
+    e(YtImport,{video:curVideo, playerRef:playerRef, dur:dur, onBegin:resetLoop, onOpen:function(id){ if(props.onOpenInPlayer) props.onOpenInPlayer(id); }}),
     /* 저장된 구간 */
     curVideo ? e("div",{className:"card"},
       e("div",{style:{display:"flex",justifyContent:"space-between"}},
@@ -267,6 +265,7 @@ function YouTubeTab(){
         );
       })
     ) : null
+   )
   );
 }
 

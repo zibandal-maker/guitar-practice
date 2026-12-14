@@ -1,5 +1,6 @@
 import React from 'react';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { installAutoUnlock } from './lib/audioEngine.js';
 import './styles/app.css';
 import { ScaleTab } from './features/scales/ScaleTab.jsx';
 import { BackingTab } from './features/backing/BackingTab.jsx';
@@ -29,6 +30,8 @@ var TABS=[
 ];
 function App(){
   var t=useState("scale"); var tab=t[0]; var setTab=t[1];
+  var pf=useState(null); var playerFocus=pf[0]; var setPlayerFocus=pf[1]; /* 유튜브에서 가져온 곡 바로 열기 */
+  useEffect(function(){ installAutoUnlock(); },[]);
   function nav(){
     return TABS.map(function(tb){
       return e("button",{key:tb.id, className:tab===tb.id?"active":"",
@@ -41,8 +44,8 @@ function App(){
     if(tab==="solo") return e(SoloTab,null);
     if(tab==="chord") return e(ChordTab,null);
     if(tab==="rhythm") return e(RhythmTab,null);
-    if(tab==="player") return e(PlayerTab,null);
-    if(tab==="youtube") return e(YouTubeTab,null);
+    if(tab==="player") return e(PlayerTab,{focusId:playerFocus, onFocused:function(){ setPlayerFocus(null); }});
+    if(tab==="youtube") return e(YouTubeTab,{onOpenInPlayer:function(id){ setPlayerFocus(id); setTab("player"); }});
     return e(ComingTab,{label:"기록"});
   }
   return e("div",null,
