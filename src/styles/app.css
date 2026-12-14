@@ -404,3 +404,25 @@ button:disabled{ opacity:.45; cursor:default; }
   .lc-syl{ font-size:24px; }
   .bp-lbl{ min-width:140px; }
 }
+
+/* 파트 분리 · 악보 추출 */
+.stem-prog{ height:10px; border-radius:5px; background:#e3e7f2; overflow:hidden; margin:8px 0 2px; }
+.stem-prog div{ height:100%; background:var(--indigo); transition:width .3s; }
+.stem-warn{ background:#fff4e5; color:#9a4b00; border-radius:8px; padding:10px 12px; font-size:13px; margin:8px 0; line-height:1.5; }
+.stem-notes{ margin:8px 0 4px 18px; font-size:12px; color:var(--sub); line-height:1.7; }
+.stem-mixer{ display:flex; flex-direction:column; gap:6px; margin-top:6px; }
+.stem-row{ display:flex; align-items:center; gap:8px; padding:6px 8px; border:1px solid var(--line); border-radius:9px; }
+.stem-row.muted{ opacity:.55; }
+.stem-name{ min-width:118px; font-weight:700; font-size:13px; }
+.stem-mute, .stem-solo{ padding:4px 9px; border-radius:7px; border:1px solid var(--line); background:#fff; font-family:inherit;
+  font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap; }
+.stem-mute{ color:var(--green); }
+.stem-mute.on{ color:var(--red); border-color:var(--red); }
+.stem-solo{ color:var(--indigo); }
+.stem-row .slider{ flex:1; min-width:80px; }
+.stem-pct{ font-size:12px; color:var(--sub); min-width:40px; text-align:right; }
+.draft-banner{ background:#f3f0ff; border-left:4px solid var(--purple); border-radius:8px; padding:10px 12px; font-size:13px;
+  line-height:1.6; margin:6px 0 10px; }
+.score-view{ width:100%; overflow-x:auto; background:#fff; border:1px solid var(--line); border-radius:10px; margin:8px 0; min-height:60px; }
+.score-view svg{ display:block; }
+@media (max-width:600px){ .stem-name{ min-width:90px; } .stem-solo{ display:none; } }
