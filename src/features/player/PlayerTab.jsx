@@ -4,6 +4,10 @@ import { idbPut, idbGet, idbGetMeta, idbDelete, idbSetAnalysis, loadTrackMeta, s
 import { fmtTime } from '../../lib/timer.js';
 import { analyzeTrackBuffer } from '../../lib/trackAnalysis.js';
 import { BeatPractice, BarTicks } from './BeatPractice.jsx';
+import { StemPanel } from './StemPanel.jsx';
+import { TranscriptionPanel } from './TranscriptionPanel.jsx';
+import { idbGetStems, idbStemIds } from '../../lib/storage.js';
+import { mixToWavBlob } from '../../lib/stems/mixer.js';
 const e = React.createElement;
 
 function PlayerTab(){
@@ -32,6 +36,17 @@ function PlayerTab(){
   var as=useState({}); var anStatus=as[0]; var setAnStatus=as[1]; /* id → 'run' | 'err' */
   var loopWrapRef=useRef(null); /* 구간반복이 처음으로 돌아갈 때 호출 (속도 트레이너) */
   var anQueue=useRef(Promise.resolve()); /* 분석은 한 곡씩 차례로 */
+  /* 파트 분리 결과 · 믹스 */
+  var sr0=useState(null); var stemRec=sr0[0]; var setStemRec=sr0[1];
+  var sid=useState({}); var stemIds=sid[0]; var setStemIds=sid[1]; /* id → true (분리 결과 있음) */
+  var gn=useState(null); var gains=gn[0]; var setGains=gn[1]; /* null = 원곡 파일 */
+  var mixOnRef=useRef(false); /* 지금 audio가 파트 믹스를 재생 중인지 */
+
+  /* 트랙 원본 ArrayBuffer (캐시 → IndexedDB) */
+  function getBuffer(id){
+    if(bufCache.current[id]) return Promise.resolve(bufCache.current[id]);
+    return idbGet(id).then(function(rec){ if(rec&&rec.buffer){ bufCache.current[id]=rec.buffer; return rec.buffer; } throw new Error("곡 파일을 찾지 못했어요"); });
+  }
 
   /* 박자 분석: 버퍼 확보 → 디코딩·분석 → IndexedDB + 목록 갱신 */
   function setTrackAnalysis(id, an){
@@ -59,6 +74,9 @@ function PlayerTab(){
 
   /* 초기 로드: 메타만 빠르게 복원 (buffer는 재생 시 lazy 로드) */
   useEffect(function(){
+    idbStemIds().then(function(ids){ var m={}; ids.forEach(function(k){ m[k]=true; }); setStemIds(m); }).catch(function(){});
+  },[]);
+  useEffect(function(){
     idbGetMeta().then(function(metas){
       if(metas.length){
         metas.sort(function(a,b){return (a.order||0)-(b.order||0);});
@@ -68,6 +86,55 @@ function PlayerTab(){
   },[]);
 
   var curTrack=tracks[curIdx]||null;
+
+  /* 곡을 고르면 그 곡의 분리 결과를 불러온다 (있을 때만) */
+  useEffect(function(){ setGains(null); },[curTrack && curTrack.id]);
+  useEffect(function(){
+    if(!curTrack){ setStemRec(null); return; }
+    var id=curTrack.id, alive=true;
+    if(stemRec && stemRec.id===id) return; /* 방금 분리해서 이미 들고 있음 */
+    setStemRec(null);
+    if(!stemIds[id]) return;
+    idbGetStems(id).then(function(r){ if(alive && r) setStemRec(r); }).catch(function(){});
+    return function(){ alive=false; };
+  },[curTrack && curTrack.id, curTrack && stemIds[curTrack.id]]);
+
+  /* audio 소스 바꾸기 (재생 위치·재생 상태·배속 유지) */
+  function swapSource(blob){
+    var a=audioRef.current; if(!a) return;
+    var t=a.currentTime||0, was=!a.paused;
+    if(urlRef.current){ URL.revokeObjectURL(urlRef.current); urlRef.current=null; }
+    var url=URL.createObjectURL(blob); urlRef.current=url;
+    function once(){
+      a.removeEventListener("loadedmetadata",once);
+      try{ a.currentTime=t; }catch(e){}
+      a.playbackRate=speed; a.preservesPitch=true; a.mozPreservesPitch=true; a.webkitPreservesPitch=true;
+      if(was) a.play().then(function(){ setPlaying(true); }).catch(function(){});
+    }
+    a.addEventListener("loadedmetadata",once);
+    a.src=url; a.load();
+  }
+  /* 파트 믹스 적용: 음량이 바뀌면 잠깐 기다렸다가 WAV로 섞어서 교체. null이면 원곡 파일로 */
+  useEffect(function(){
+    if(!curTrack) return;
+    var id=curTrack.id, type=curTrack.type;
+    var tm=setTimeout(function(){
+      if(gains && stemRec && stemRec.id===id){
+        swapSource(mixToWavBlob(stemRec, gains)); mixOnRef.current=true;
+      }else if(!gains && mixOnRef.current){
+        mixOnRef.current=false;
+        getBuffer(id).then(function(buf){ swapSource(new Blob([buf],{type:type||"audio/mpeg"})); }).catch(function(){});
+      }
+    }, gains ? 250 : 0);
+    return function(){ clearTimeout(tm); };
+  },[gains, stemRec]);
+  function onStems(rec, id){
+    setStemIds(function(p){ var n=Object.assign({},p); if(rec) n[id]=true; else delete n[id]; return n; });
+    if(curTrack && curTrack.id===id) setStemRec(rec);
+  }
+  function onTranscriptionSaved(id, tr){
+    setTracks(function(prev){ return prev.map(function(t){ return t.id===id ? Object.assign({},t,{transcription:tr}) : t; }); });
+  }
 
   /* 예전에 추가해 분석 기록이 없는 곡은 처음 선택할 때 한 번 분석 */
   useEffect(function(){
@@ -81,7 +148,7 @@ function PlayerTab(){
     function setSrc(buffer,type){
       if(urlRef.current){ URL.revokeObjectURL(urlRef.current); urlRef.current=null; }
       var blob=new Blob([buffer],{type:type||"audio/mpeg"});
-      var url=URL.createObjectURL(blob); urlRef.current=url;
+      var url=URL.createObjectURL(blob); urlRef.current=url; mixOnRef.current=false;
       if(audioRef.current){ audioRef.current.src=url; audioRef.current.load(); }
       setPlaying(false); setCurTime(0); resetLoop();
     }
@@ -175,13 +242,14 @@ function PlayerTab(){
   }
   function deleteTrack(id){
     delete bufCache.current[id];
+    setStemIds(function(p){ var n=Object.assign({},p); delete n[id]; return n; });
     idbDelete(id).then(function(){
       setTracks(function(prev){ var np=prev.filter(function(t){return t.id!==id;}); if(curIdx>=np.length) setCurIdx(Math.max(0,np.length-1)); return np; });
     });
   }
   function clearAll(){
     if(!confirm("플레이리스트를 전부 삭제할까요?")) return;
-    bufCache.current={};
+    bufCache.current={}; setStemIds({});
     Promise.all(tracks.map(function(t){return idbDelete(t.id);})).then(function(){ setTracks([]); setCurIdx(0); });
   }
 
@@ -348,6 +416,14 @@ function PlayerTab(){
       onUpdateAnalysis:function(patch){ patchAnalysis(curTrack.id, patch); },
       speed:speed, setSpeed:setSpeed, playing:playing, loopActive:loopStage===2, loopWrapRef:loopWrapRef
     }) : null,
+    /* 파트 분리 · 파트 믹서 */
+    curTrack ? e(StemPanel,{ key:"stem_"+curTrack.id, track:curTrack, stemRec:stemRec, onStems:onStems, getBuffer:getBuffer,
+      gains:gains, onGains:setGains }) : null,
+    /* 악보·타브 추출 (초안) */
+    curTrack ? e(TranscriptionPanel,{ track:curTrack, analysis:curTrack.analysis||null, stemRec:stemRec,
+      loop:(loopStage===2 && lr.inT!==null && lr.outT!==null) ? {inT:lr.inT, outT:lr.outT} : null,
+      getBuffer:getBuffer, seekTo:function(t){ seekTo(t); },
+      onSaved:function(tr){ onTranscriptionSaved(curTrack.id, tr); } }) : null,
     /* 저장된 구간 */
     curTrack ? e("div",{className:"card"},
       e("div",{style:{display:"flex",justifyContent:"space-between"}},
