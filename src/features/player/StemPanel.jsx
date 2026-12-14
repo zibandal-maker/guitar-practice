@@ -132,7 +132,7 @@ function StemPanel(props){
       rec.names.map(function(n){
         var g = gains ? (gains[n] || 0) : 1;
         return e("div",{key:n,className:"stem-row"+(g===0?" muted":"")},
-          e("div",{className:"stem-name"}, STEM_ICON[n] + " " + STEM_LABEL[n]),
+          e("div",{className:"stem-name"}, STEM_ICON[n] + " " + STEM_LABEL[n] + (n === "piano" ? " (실험적)" : "")),
           e("button",{className:"stem-mute"+(g===0?" on":""),title:"끄기/켜기",onClick:function(){ setGain(n, g===0?1:0); }}, g===0?"꺼짐":"켜짐"),
           e("button",{className:"stem-solo",title:"이 파트만",onClick:function(){ solo(n); }},"이것만"),
           e("input",{type:"range",className:"slider",min:0,max:1.5,step:0.05,value:g,
@@ -145,7 +145,7 @@ function StemPanel(props){
       gains ? "지금 파트 믹스로 재생 중이에요 (배속·구간반복·박자 클릭 그대로 동작). '원곡'을 누르면 원래 파일로 돌아가요." :
               "지금 원곡 파일로 재생 중이에요. 위에서 '기타만'이나 '기타 빼고'를 눌러 보세요.",
       e("br"),
-      "기타·피아노 파트는 보컬·드럼보다 덜 깔끔하게 나뉠 수 있어요(다른 악기 소리가 조금 섞임). 분리 결과는 22kHz로 저장돼 원곡보다 고음이 살짝 덜 밝아요."
+      "기타 파트는 보컬·드럼보다 덜 깔끔하게 나뉠 수 있어요(다른 악기 소리가 조금 섞임). 피아노 파트는 분리 모델 자체가 아직 약해서(모델 제작진도 실험적이라고 밝힘) 다른 악기가 많이 섞이거나 피아노 소리가 '그 외' 파트로 빠질 수 있어요. 분리 결과는 22kHz로 저장돼 원곡보다 고음이 살짝 덜 밝아요."
     ),
     e("div",{className:"bp-row",style:{justifyContent:"space-between"}},
       e("span",{style:{fontSize:"11px",color:"var(--sub)"}},
